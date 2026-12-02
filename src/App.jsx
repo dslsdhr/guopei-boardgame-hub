@@ -1,0 +1,733 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Plus,
+  ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
+  UserCheck,
+  LogIn,
+  MessageSquare,
+  AlertTriangle,
+  Sparkles,
+  RefreshCw
+} from 'lucide-react';
+import LoginModal from './components/LoginModal';
+import TableCard from './components/TableCard';
+import CreateTableModal from './components/CreateTableModal';
+import AdminModal from './components/AdminModal';
+import ForumSection from './components/ForumSection';
+import { getWeekDays, addDays, parseYMD } from './utils/dateUtils';
+
+const CATEGORY_FILTERS = [
+  { id: 'ALL', label: '全部类别' },
+  { id: 'MINE', label: '我报名的' },
+  { id: '德美毛', label: '德美毛' },
+  { id: '麻将', label: '麻将' },
+  { id: '扑克', label: '扑克' },
+  { id: '狼人杀', label: '狼人杀' },
+  { id: '血染钟楼', label: '血染钟楼' },
+  { id: '身份类', label: '其他身份' },
+  { id: '跑团', label: '跑团' },
+  { id: '剧本杀', label: '剧本杀' }
+];
+
+export default function App() {
+  const [loading, setLoading] = useState(true);
+  const [serverDate, setServerDate] = useState('');
+  const [currentMonday, setCurrentMonday] = useState('');
+  const [selectedWeek, setSelectedWeek] = useState('');
+  const [members, setMembers] = useState([]);
+  const [games, setGames] = useState([]);
+  const [mahjongConfig, setMahjongConfig] = useState({ clubStock: 1, lockHours: 2 });
+  const [tables, setTables] = useState([]);
+
+  // User & Admin session
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const raw = localStorage.getItem('bgclub_user');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [adminToken, setAdminToken] = useState(() => localStorage.getItem('bgclub_admin_token') || '');
+
+  // Modals
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [confirmPrompt, setConfirmPrompt] = useState(null);
+  const [bannerToast, setBannerToast] = useState(null);
+
+  // Filters & Forum State
+  const [dayFilter, setDayFilter] = useState('ALL'); // 'ALL' or 'YYYY-MM-DD'
+  const [catFilter, setCatFilter] = useState('ALL');
+  const [forumSort, setForumSort] = useState('reply'); // Default: 'reply' (最新回帖靠前)
+  const [forumPosts, setForumPosts] = useState([]);
+
+  const notify = (msg, type = 'info') => {
+    setBannerToast({ msg, type });
+    setTimeout(() => setBannerToast(null), 4000);
+  };
+
+  const fetchForum = useCallback(async (sortArg) => {
+    try {
+      const s = sortArg || forumSort || 'reply';
+      const res = await fetch(`/api/forum?sort=${encodeURIComponent(s)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setForumPosts(data.posts || []);
+    } catch (err) {
+      console.error('Forum fetch error:', err);
+    }
+  }, [forumSort]);
+
+  const fetchBootstrap = useCallback(async (weekArg) => {
+    try {
+      const q = weekArg ? `?week=${encodeURIComponent(weekArg)}` : '';
+      const res = await fetch(`/api/bootstrap${q}`);
+      const data = await res.json();
+      setServerDate(data.serverDate);
+      setCurrentMonday(data.currentMonday);
+      setSelectedWeek(data.selectedWeek);
+      setMembers(data.members || []);
+      setGames(data.games || []);
+      setMahjongConfig(data.mahjongConfig || { clubStock: 1, lockHours: 2 });
+      setTables(data.tables || []);
+
+      // Sync stored user silently (do NOT force login modal on page entry)
+      setCurrentUser(prev => {
+        if (!prev) return null;
+        const matched = (data.members || []).find(
+          m => m.id === prev.id || (m.name === prev.name && m.class_name === prev.class_name)
+        );
+        if (!matched) {
+          localStorage.removeItem('bgclub_user');
+          return null;
+        }
+        localStorage.setItem('bgclub_user', JSON.stringify(matched));
+        return matched;
+      });
+    } catch (err) {
+      console.error('Bootstrap error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBootstrap(selectedWeek || undefined);
+  }, [selectedWeek, fetchBootstrap]);
+
+  useEffect(() => {
+    fetchForum(forumSort);
+  }, [forumSort, fetchForum]);
+
+  // SSE Live Updates + Wakeup Refresh
+  useEffect(() => {
+    const es = new EventSource('/api/events');
+    const reloadTables = () => fetchBootstrap(selectedWeek || undefined);
+    const reloadForum = () => fetchForum(forumSort);
+    es.addEventListener('tables_updated', reloadTables);
+    es.addEventListener('catalog_updated', reloadTables);
+    es.addEventListener('forum_updated', reloadForum);
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        reloadTables();
+        reloadForum();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      es.close();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [selectedWeek, forumSort, fetchBootstrap, fetchForum]);
+
+  const weekDays = useMemo(() => {
+    if (!selectedWeek) return [];
+    return getWeekDays(selectedWeek);
+  }, [selectedWeek]);
+
+  const weekRangeLabel = useMemo(() => {
+    if (!selectedWeek) return '';
+    const startDt = parseYMD(selectedWeek);
+    const endDt = parseYMD(addDays(selectedWeek, 6));
+    const prefix =
+      selectedWeek === currentMonday
+        ? '本周'
+        : selectedWeek === addDays(currentMonday, 7)
+        ? '下周'
+        : selectedWeek < currentMonday
+        ? '往期'
+        : '远期';
+    return `${prefix} · ${startDt.getMonth() + 1}.${String(startDt.getDate()).padStart(2, '0')} - ${endDt.getMonth() + 1}.${String(endDt.getDate()).padStart(2, '0')}`;
+  }, [selectedWeek, currentMonday]);
+
+  const filteredTables = useMemo(() => {
+    return tables.filter(t => {
+      if (dayFilter !== 'ALL' && t.play_date !== dayFilter) return false;
+      if (catFilter === 'MINE') {
+        if (!currentUser) return false;
+        const inSeat = (t.players || []).some(p => p.member_id === currentUser.id);
+        const inSpecial = t.special_role_member_id === currentUser.id;
+        return inSeat || inSpecial;
+      }
+      if (catFilter !== 'ALL' && t.category !== catFilter) return false;
+      return true;
+    });
+  }, [tables, dayFilter, catFilter, currentUser]);
+
+  const dayCounts = useMemo(() => {
+    const counts = {};
+    for (const t of tables) {
+      if (t.status !== 'closed') {
+        counts[t.play_date] = (counts[t.play_date] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [tables]);
+
+  const ensureLoggedIn = () => {
+    if (!currentUser) {
+      notify('请先在右上角选择「班级 - 姓名」完成登录', 'info');
+      setShowLoginModal(true);
+      return false;
+    }
+    return true;
+  };
+
+  const handleJoin = async (table, forceConfirm = false) => {
+    if (!ensureLoggedIn()) return;
+    try {
+      const res = await fetch(`/api/tables/${table.id}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: currentUser.id, forceConfirm })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || '加入失败', 'error');
+        return;
+      }
+      if (data.needConfirm) {
+        setConfirmPrompt({
+          title: '同日多桌报名提醒',
+          message: data.warning,
+          onConfirm: () => {
+            setConfirmPrompt(null);
+            handleJoin(table, true);
+          }
+        });
+        return;
+      }
+      if (data.lockedNow) {
+        notify(
+          `🀄 麻将桌已满 4 人自动锁桌！${data.autoClosedCount > 0 ? `同时间另外 ${data.autoClosedCount} 桌竞争麻将已自动关闭。` : ''}`,
+          'success'
+        );
+      } else {
+        notify(`已入座《${table.game_name}》`, 'success');
+      }
+      fetchBootstrap(selectedWeek);
+    } catch {
+      notify('网络请求异常', 'error');
+    }
+  };
+
+  const handleLeave = async table => {
+    if (!ensureLoggedIn()) return;
+    try {
+      const res = await fetch(`/api/tables/${table.id}/leave`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: currentUser.id })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || '退出失败', 'error');
+        return;
+      }
+      notify(`已取消《${table.game_name}》报名`, 'info');
+      fetchBootstrap(selectedWeek);
+    } catch {
+      notify('网络异常', 'error');
+    }
+  };
+
+  const handleSpecialRole = async (table, opts, forceConfirm = false) => {
+    if (!ensureLoggedIn()) return;
+    try {
+      const res = await fetch(`/api/tables/${table.id}/special-role`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          memberId: currentUser.id,
+          action: opts.action,
+          seated: opts.seated,
+          forceConfirm
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || '操作失败', 'error');
+        return;
+      }
+      if (data.needConfirm) {
+        setConfirmPrompt({
+          title: '同日多桌时间提醒',
+          message: data.warning,
+          onConfirm: () => {
+            setConfirmPrompt(null);
+            handleSpecialRole(table, opts, true);
+          }
+        });
+        return;
+      }
+      notify(opts.action === 'leave' ? `已卸任${table.special_role_title}` : `已认领【${table.special_role_title}】`, 'success');
+      fetchBootstrap(selectedWeek);
+    } catch {
+      notify('网络异常', 'error');
+    }
+  };
+
+  const handleProvideGame = async table => {
+    if (!ensureLoggedIn()) return;
+    setConfirmPrompt({
+      title: '确认提供桌游实体',
+      message: `确定由您（${currentUser.name}）为本桌提供《${table.game_name}》吗？确认后牌桌状态将更新为【玩家自备】。`,
+      onConfirm: async () => {
+        setConfirmPrompt(null);
+        const res = await fetch(`/api/tables/${table.id}/provide-game`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ memberId: currentUser.id })
+        });
+        if (res.ok) {
+          notify('感谢提供桌游！状态已更新为自备', 'success');
+          fetchBootstrap(selectedWeek);
+        }
+      }
+    });
+  };
+
+  const handleCancelTable = async table => {
+    if (!ensureLoggedIn()) return;
+    setConfirmPrompt({
+      title: '解散牌桌确认',
+      message: `确定解散您创建的《${table.game_name}》（${table.start_hour}:00）吗？`,
+      onConfirm: async () => {
+        setConfirmPrompt(null);
+        const res = await fetch(`/api/tables/${table.id}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ memberId: currentUser.id })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          notify(data.error || '解散失败', 'error');
+          return;
+        }
+        notify('牌桌已解散', 'info');
+        fetchBootstrap(selectedWeek);
+      }
+    });
+  };
+
+  const handleAdminAction = async (tableId, payload) => {
+    try {
+      const res = await fetch(`/api/admin/tables/${tableId}/action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': adminToken
+        },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (res.status === 401) {
+        setAdminToken('');
+        localStorage.removeItem('bgclub_admin_token');
+        notify('社长管理会话已过期，请重新登录', 'error');
+        return;
+      }
+      if (!res.ok) {
+        notify(data.error || '管理操作失败', 'error');
+        return;
+      }
+      fetchBootstrap(selectedWeek);
+    } catch {
+      notify('网络异常', 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-100 pb-24">
+      {/* Top App Bar */}
+      <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-md">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+                国培桌游社 · 游戏组局大厅
+              </h1>
+              <div className="text-[11px] text-slate-400 truncate">
+                已入库 {games.filter(g => g.is_available).length} 款桌游 · 麻将牌 {mahjongConfig.clubStock} 副
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="#club-forum"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="hidden sm:inline">交流区</span>
+              {forumPosts.length > 0 && (
+                <span className="text-[10px] px-1.5 rounded-full bg-indigo-600 text-white font-extrabold">
+                  {forumPosts.length}
+                </span>
+              )}
+            </a>
+
+            <button
+              onClick={() => setShowLoginModal(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer max-w-[165px] transition-colors ${
+                currentUser
+                  ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-white'
+                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white shadow-xs'
+              }`}
+            >
+              {currentUser ? (
+                <>
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">{currentUser.name}</span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span>登录</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={() => setShowAdminModal(true)}
+              title="社长管理后台"
+              aria-label="社长管理后台"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                adminToken
+                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                  : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span className="hidden sm:inline">{adminToken ? '管理中' : '社长管理'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Week Selector Bar */}
+        <div className="bg-slate-800/90 border-t border-slate-700/80">
+          <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-2">
+            <button
+              onClick={() => {
+                setDayFilter('ALL');
+                setSelectedWeek(addDays(selectedWeek, -7));
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              上一周
+            </button>
+
+            <div className="flex items-center gap-2">
+              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-xs sm:text-sm font-bold text-white">{weekRangeLabel}</span>
+              {selectedWeek !== currentMonday && currentMonday && (
+                <button
+                  onClick={() => {
+                    setDayFilter('ALL');
+                    setSelectedWeek(currentMonday);
+                  }}
+                  className="px-2 py-0.5 rounded bg-emerald-600 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  回本周
+                </button>
+              )}
+            </div>
+
+            <button
+              onClick={() => {
+                setDayFilter('ALL');
+                setSelectedWeek(addDays(selectedWeek, 7));
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+            >
+              下一周
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Day-of-Week + Category Filter Strips */}
+        <div className="bg-white text-slate-800 border-b border-slate-200">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 space-y-2">
+            {/* Day Filter */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => setDayFilter('ALL')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer ${
+                  dayFilter === 'ALL'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                整周全部 ({tables.length})
+              </button>
+              {weekDays.map(d => {
+                const count = dayCounts[d.ymd] || 0;
+                const active = dayFilter === d.ymd;
+                const isToday = d.ymd === serverDate;
+                return (
+                  <button
+                    key={d.ymd}
+                    onClick={() => setDayFilter(active ? 'ALL' : d.ymd)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : isToday
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span>{d.weekdayLabel}</span>
+                    <span className={`text-[11px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>{d.mmdd}</span>
+                    {count > 0 && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                          active ? 'bg-emerald-500 text-white' : 'bg-indigo-600 text-white'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Category Filter */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {CATEGORY_FILTERS.map(c => {
+                const active = catFilter === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setCatFilter(active && c.id !== 'ALL' ? 'ALL' : c.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Toast Notification */}
+      {bannerToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 w-full max-w-md pointer-events-none">
+          <div
+            className={`px-4 py-3 rounded-2xl shadow-xl text-xs sm:text-sm font-bold text-white flex items-center justify-center text-center ${
+              bannerToast.type === 'error'
+                ? 'bg-rose-600'
+                : bannerToast.type === 'success'
+                ? 'bg-emerald-600'
+                : 'bg-slate-900'
+            }`}
+          >
+            {bannerToast.msg}
+          </div>
+        </div>
+      )}
+
+      {/* Main Hall Table Grid */}
+      <main className="max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-5 flex-1">
+        {loading ? (
+          <div className="py-20 text-center text-slate-400 text-sm flex flex-col items-center gap-2">
+            <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
+            正在连接游戏大厅...
+          </div>
+        ) : filteredTables.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-10 sm:p-14 text-center max-w-lg mx-auto my-6 shadow-xs">
+            <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3">
+              <Sparkles className="w-7 h-7" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900">当前筛选下还没有牌桌</h2>
+            <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+              点击下方「新建牌桌」发起本周第一局德美毛、麻将、扑克、血染或跑团吧！
+            </p>
+            <button
+              onClick={() => {
+                if (ensureLoggedIn()) setShowCreateModal(true);
+              }}
+              className="mt-5 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              立即新建牌桌
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+            {filteredTables.map(table => (
+              <TableCard
+                key={table.id}
+                table={table}
+                currentUser={currentUser}
+                isAdmin={Boolean(adminToken)}
+                members={members}
+                onJoin={t => handleJoin(t, false)}
+                onLeave={handleLeave}
+                onSpecialRole={handleSpecialRole}
+                onProvideGame={handleProvideGame}
+                onCancelTable={handleCancelTable}
+                onAdminAction={handleAdminAction}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Club Forum Section directly below all tables */}
+        {!loading && (
+          <ForumSection
+            posts={forumPosts}
+            sortMode={forumSort}
+            onChangeSort={nextSort => setForumSort(nextSort)}
+            currentUser={currentUser}
+            adminToken={adminToken}
+            ensureLoggedIn={ensureLoggedIn}
+            onRefreshForum={() => fetchForum(forumSort)}
+            notify={notify}
+          />
+        )}
+      </main>
+
+      {/* Bottom Floating Create Table Action Bar */}
+      <div className="fixed bottom-4 inset-x-0 z-20 px-4 pointer-events-none pb-safe">
+        <div className="max-w-md mx-auto flex justify-center">
+          <button
+            onClick={() => {
+              if (ensureLoggedIn()) setShowCreateModal(true);
+            }}
+            className="pointer-events-auto w-full sm:w-auto sm:min-w-[240px] py-3.5 px-7 rounded-2xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white font-extrabold text-sm shadow-xl border border-slate-700 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Plus className="w-5 h-5 text-emerald-400" />
+            新建牌桌 · 发起组局
+          </button>
+        </div>
+      </div>
+
+      {/* Modals */}
+      {showLoginModal && (
+        <LoginModal
+          members={members}
+          currentUser={currentUser}
+          onSelectUser={m => {
+            setCurrentUser(m);
+            localStorage.setItem('bgclub_user', JSON.stringify(m));
+            setShowLoginModal(false);
+            notify(`欢迎回来，${m.class_name} · ${m.name}`, 'success');
+          }}
+          onLogout={() => {
+            setCurrentUser(null);
+            localStorage.removeItem('bgclub_user');
+            setShowLoginModal(false);
+            notify('已退出登录，当前为游客浏览模式', 'info');
+          }}
+          onClose={() => setShowLoginModal(false)}
+        />
+      )}
+
+      {showCreateModal && currentUser && (
+        <CreateTableModal
+          selectedWeek={selectedWeek}
+          serverDate={serverDate}
+          currentUser={currentUser}
+          games={games}
+          existingTables={tables}
+          mahjongConfig={mahjongConfig}
+          onClose={() => setShowCreateModal(false)}
+          onCreated={data => {
+            setShowCreateModal(false);
+            if (data.weekKey && data.weekKey !== selectedWeek) {
+              setSelectedWeek(data.weekKey);
+            } else {
+              fetchBootstrap(selectedWeek);
+            }
+            notify('牌桌创建成功，快喊同学们来入座吧！', 'success');
+          }}
+        />
+      )}
+
+      {showAdminModal && (
+        <AdminModal
+          adminToken={adminToken}
+          onLoginSuccess={tok => {
+            setAdminToken(tok);
+            localStorage.setItem('bgclub_admin_token', tok);
+          }}
+          onLogoutAdmin={() => {
+            setAdminToken('');
+            localStorage.removeItem('bgclub_admin_token');
+          }}
+          members={members}
+          games={games}
+          mahjongConfig={mahjongConfig}
+          onRefresh={() => fetchBootstrap(selectedWeek)}
+          onClose={() => setShowAdminModal(false)}
+        />
+      )}
+
+      {confirmPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2 text-amber-600 font-bold text-base">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <span>{confirmPrompt.title}</span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+              {confirmPrompt.message}
+            </p>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                onClick={() => setConfirmPrompt(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                onClick={confirmPrompt.onConfirm}
+                className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                确定继续
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

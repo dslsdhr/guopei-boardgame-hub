@@ -1,0 +1,16 @@
+# Dependencies & Build Output
+node_modules/
+dist/
+
+# Runtime SQLite Database & Logs
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+*.log
+
+# Temporary & Tooling Artifacts
+tmp*/
+*.zip
+graphify-out/
+.DS_Store
+Thumbs.db

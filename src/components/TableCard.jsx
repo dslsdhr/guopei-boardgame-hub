@@ -1,0 +1,552 @@
+import React, { useState } from 'react';
+import {
+  Clock,
+  Lock,
+  Package,
+  AlertTriangle,
+  Sparkles,
+  Crown,
+  UserPlus,
+  LogOut,
+  Trash2,
+  Unlock,
+  XCircle,
+  RotateCcw,
+  HandHeart,
+  X
+} from 'lucide-react';
+import { formatPlayDateBadge, shortenClassName, getAvatarColor } from '../utils/dateUtils';
+
+function SeatSlot({ seatIndex, player, isMe, isOpen, onJoin, onAdminKick, isAdmin }) {
+  if (player) {
+    return (
+      <div
+        className={`relative flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition-colors min-h-[44px] ${
+          isMe
+            ? 'bg-amber-50 border-amber-400 text-amber-950 shadow-xs'
+            : 'bg-white border-slate-200/90 text-slate-800'
+        }`}
+      >
+        <div
+          className={`w-7 h-7 rounded-full ${getAvatarColor(player.member_name)} text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs`}
+        >
+          {player.member_name.slice(0, 1)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold truncate leading-tight flex items-center gap-1">
+            <span>{player.member_name}</span>
+            {isMe && <span className="text-[10px] text-amber-700 font-semibold">(我)</span>}
+          </div>
+          <div className="text-[10px] text-slate-500 truncate leading-tight">
+            {shortenClassName(player.member_class)}
+          </div>
+        </div>
+        {isAdmin && (
+          <button
+            onClick={() => onAdminKick(player)}
+            title="移出该成员"
+            aria-label={`移出 ${player.member_name}`}
+            className="w-6 h-6 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      disabled={!isOpen}
+      onClick={onJoin}
+      className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-dashed min-h-[44px] text-xs font-medium transition-colors ${
+        isOpen
+          ? 'border-slate-300 bg-slate-50/70 text-slate-500 hover:border-emerald-500 hover:bg-emerald-50/60 hover:text-emerald-700 cursor-pointer'
+          : 'border-slate-200 bg-slate-100/60 text-slate-400 cursor-not-allowed'
+      }`}
+    >
+      <UserPlus className="w-3.5 h-3.5 opacity-75" />
+      <span>空座 {seatIndex + 1}</span>
+    </button>
+  );
+}
+
+export default function TableCard({
+  table,
+  currentUser,
+  isAdmin,
+  members,
+  onJoin,
+  onLeave,
+  onSpecialRole,
+  onProvideGame,
+  onCancelTable,
+  onAdminAction
+}) {
+  const [showExplainPrompt, setShowExplainPrompt] = useState(false);
+  const [showAdminAddPicker, setShowAdminAddPicker] = useState(false);
+  const [adminAddMemberId, setAdminAddMemberId] = useState('');
+
+  const players = table.players || [];
+  const isLargeTable = table.max_players >= 8;
+  const isMediumTable = table.max_players >= 5 && table.max_players <= 7;
+  const isSeated = currentUser ? players.some(p => p.member_id === currentUser.id) : false;
+  const isSpecialHolder = currentUser && table.special_role_member_id === currentUser.id;
+  const isCreator = currentUser && table.creator_member_id === currentUser.id;
+  const isFull = players.length >= table.max_players;
+  const canJoinSeat = table.status === 'open' && !isSeated && !isFull;
+
+  // Split seats into top arc and bottom arc around the table for <= 7 seats
+  const totalSeats = table.max_players;
+  const seatSlots = Array.from({ length: totalSeats }, (_, idx) => players[idx] || null);
+  const topCount = Math.ceil(totalSeats / 2);
+  const topSeats = seatSlots.slice(0, topCount);
+  const bottomSeats = seatSlots.slice(topCount);
+
+  const sourceBadge = (() => {
+    if (table.game_source === '社内提供') {
+      return {
+        cls: 'bg-emerald-600 text-white border-emerald-500',
+        label: '社内提供',
+        icon: Package
+      };
+    }
+    if (table.game_source === '自备') {
+      return {
+        cls: 'bg-indigo-600 text-white border-indigo-500',
+        label: table.source_provider ? `自备 · ${table.source_provider}` : '玩家自备',
+        icon: Sparkles
+      };
+    }
+    return {
+      cls: 'bg-amber-500 text-white border-amber-400',
+      label: '来源待定 · 缺桌游',
+      icon: AlertTriangle
+    };
+  })();
+  const SourceIcon = sourceBadge.icon;
+
+  const feltClass =
+    table.status === 'locked'
+      ? 'felt-locked border-amber-500/60'
+      : table.status === 'closed'
+      ? 'felt-closed border-slate-500/40 grayscale opacity-80'
+      : 'felt-surface border-emerald-900/50';
+
+  return (
+    <div
+      className={`relative pt-3.5 flex flex-col ${
+        isLargeTable ? 'md:col-span-2' : 'col-span-1'
+      }`}
+    >
+      {/* Top-Center Game Source Plaque */}
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5">
+        <span
+          className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold shadow-sm border whitespace-nowrap ${sourceBadge.cls}`}
+        >
+          <SourceIcon className="w-3.5 h-3.5" />
+          {sourceBadge.label}
+        </span>
+        {table.game_source === '待定' && table.status === 'open' && (
+          <button
+            onClick={() => onProvideGame(table)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-amber-700 border border-amber-300 shadow-xs hover:bg-amber-50 cursor-pointer whitespace-nowrap"
+          >
+            <HandHeart className="w-3 h-3" />
+            我来提供
+          </button>
+        )}
+      </div>
+
+      {/* Main Hall Table Container */}
+      <div
+        className={`flex-1 bg-white rounded-3xl border shadow-xs transition-shadow hover:shadow-md p-3.5 sm:p-4 pt-5 flex flex-col justify-between gap-3 ${
+          table.status === 'locked'
+            ? 'border-amber-300 ring-1 ring-amber-200/70'
+            : table.status === 'closed'
+            ? 'border-slate-200 bg-slate-50/80'
+            : 'border-slate-200/90'
+        }`}
+      >
+        {/* Header Meta Row: Time + Category + Seat Counter */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
+              <Clock className="w-3.5 h-3.5 text-emerald-400" />
+              {formatPlayDateBadge(table.play_date)} {table.start_hour}:00
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
+              {table.category}
+            </span>
+            {table.mahjong_rule && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-bold">
+                {table.mahjong_rule}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {table.status === 'locked' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500 text-white text-[11px] font-bold">
+                <Lock className="w-3 h-3" />
+                已满锁桌
+              </span>
+            )}
+            {table.status === 'closed' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-500 text-white text-[11px] font-bold">
+                已关闭
+              </span>
+            )}
+            <span
+              className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                isFull
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-indigo-50 text-indigo-700'
+              }`}
+            >
+              {players.length}/{table.max_players}人
+              {table.min_players !== table.max_players ? ` (${table.min_players}人起)` : ''}
+            </span>
+          </div>
+        </div>
+
+        {/* QQ Game Hall Tabletop + Surrounding Chairs */}
+        {!isLargeTable ? (
+          <div className="space-y-2">
+            {/* Top Chairs */}
+            <div className={`grid gap-2 ${topSeats.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              {topSeats.map((p, i) => (
+                <SeatSlot
+                  key={i}
+                  seatIndex={i}
+                  player={p}
+                  isMe={currentUser && p?.member_id === currentUser.id}
+                  isOpen={canJoinSeat}
+                  onJoin={() => onJoin(table)}
+                  isAdmin={isAdmin}
+                  onAdminKick={pl => onAdminAction(table.id, { action: 'remove_player', memberId: pl.member_id })}
+                />
+              ))}
+            </div>
+
+            {/* Center Felt Tabletop with Real Cover */}
+            <div
+              className={`rounded-2xl border-2 p-3 text-white flex items-center gap-3.5 ${feltClass} ${
+                isMediumTable ? 'py-3.5' : ''
+              }`}
+            >
+              <img
+                src={table.cover_url}
+                alt={table.game_name}
+                loading="lazy"
+                onError={e => { e.currentTarget.src = '/covers/cat_euro.jpg'; }}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border-2 border-amber-200/30 shadow-md shrink-0 bg-slate-800"
+              />
+              <div className="min-w-0 flex-1">
+                <h3 className="font-bold text-sm sm:text-base leading-snug line-clamp-2 text-white">
+                  {table.game_name}
+                </h3>
+                <p className="text-[11px] text-emerald-200/90 mt-1">
+                  预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
+                </p>
+                {table.notes && (
+                  <p className="text-xs text-amber-200/95 mt-1 line-clamp-2 bg-black/25 px-2 py-1 rounded-lg">
+                    {table.notes}
+                  </p>
+                )}
+                {table.status === 'closed' && table.close_reason && (
+                  <p className="text-xs text-rose-200 mt-1 font-semibold bg-rose-950/60 px-2 py-1 rounded-lg">
+                    {table.close_reason}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Bottom Chairs */}
+            <div
+              className={`grid gap-2 ${
+                bottomSeats.length >= 3
+                  ? 'grid-cols-3'
+                  : bottomSeats.length === 1
+                  ? 'grid-cols-1 max-w-[60%] mx-auto'
+                  : 'grid-cols-2'
+              }`}
+            >
+              {bottomSeats.map((p, i) => (
+                <SeatSlot
+                  key={topCount + i}
+                  seatIndex={topCount + i}
+                  player={p}
+                  isMe={currentUser && p?.member_id === currentUser.id}
+                  isOpen={canJoinSeat}
+                  onJoin={() => onJoin(table)}
+                  isAdmin={isAdmin}
+                  onAdminKick={pl => onAdminAction(table.id, { action: 'remove_player', memberId: pl.member_id })}
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          /* Large Party / Social Deduction Long Banquet Table (8-18 players) */
+          <div className="space-y-2.5">
+            <div className={`rounded-2xl border-2 p-3.5 text-white flex items-center gap-4 ${feltClass}`}>
+              <img
+                src={table.cover_url}
+                alt={table.game_name}
+                loading="lazy"
+                onError={e => { e.currentTarget.src = '/covers/cat_social.jpg'; }}
+                className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover border-2 border-amber-200/30 shadow-md shrink-0 bg-slate-800"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/15 text-emerald-200 mb-1">
+                  多人大型圆桌 · {table.max_players}人席位
+                </div>
+                <h3 className="font-bold text-base sm:text-lg leading-snug text-white">
+                  {table.game_name}
+                </h3>
+                <p className="text-xs text-emerald-200/90 mt-1">
+                  预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
+                </p>
+                {table.notes && (
+                  <p className="text-xs text-amber-200/95 mt-1.5 bg-black/25 px-2.5 py-1 rounded-lg">
+                    {table.notes}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+              {seatSlots.map((p, i) => (
+                <SeatSlot
+                  key={i}
+                  seatIndex={i}
+                  player={p}
+                  isMe={currentUser && p?.member_id === currentUser.id}
+                  isOpen={canJoinSeat}
+                  onJoin={() => onJoin(table)}
+                  isAdmin={isAdmin}
+                  onAdminKick={pl => onAdminAction(table.id, { action: 'remove_player', memberId: pl.member_id })}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Special Role Slot (讲规人 / 主持人 / 说书人 / KP / DM) */}
+        {table.special_role_title && (
+          <div className="rounded-xl bg-slate-50 border border-slate-200/90 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <Crown className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="text-xs font-bold text-slate-700">{table.special_role_title}：</span>
+              {table.special_role_member_id ? (
+                <span className="text-xs font-semibold text-slate-900 truncate">
+                  {table.special_role_name}
+                  <span className="text-[11px] text-slate-500 ml-1">
+                    ({table.category === '德美毛'
+                      ? table.special_role_seated
+                        ? '上桌兼任'
+                        : '场外纯讲规·不占座'
+                      : '独立主持位·不占座'})
+                  </span>
+                </span>
+              ) : (
+                <span className="text-xs text-amber-700 font-medium">虚位以待 · 招募中</span>
+              )}
+            </div>
+
+            {table.status === 'open' && (
+              <div className="flex items-center gap-1.5">
+                {!table.special_role_member_id ? (
+                  table.category === '德美毛' ? (
+                    <button
+                      onClick={() => setShowExplainPrompt(v => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      我来当讲规人
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onSpecialRole(table, { action: 'claim', seated: false })}
+                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      认领{table.special_role_title}
+                    </button>
+                  )
+                ) : isSpecialHolder ? (
+                  <button
+                    onClick={() => onSpecialRole(table, { action: 'leave' })}
+                    className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    卸任{table.special_role_title}
+                  </button>
+                ) : null}
+                {isAdmin && table.special_role_member_id && (
+                  <button
+                    onClick={() => onAdminAction(table.id, { action: 'clear_special_role' })}
+                    className="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-semibold cursor-pointer"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showExplainPrompt && table.category === '德美毛' && !table.special_role_member_id && (
+              <div className="w-full pt-2 mt-1 border-t border-slate-200 flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] text-slate-600 font-medium">选择讲规方式：</span>
+                <button
+                  onClick={() => {
+                    setShowExplainPrompt(false);
+                    onSpecialRole(table, { action: 'claim', seated: true });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  上桌边玩边讲（占1座）
+                </button>
+                <button
+                  onClick={() => {
+                    setShowExplainPrompt(false);
+                    onSpecialRole(table, { action: 'claim', seated: false });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  仅场外讲规（不上桌占座）
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Footer Action Buttons */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+          {table.status === 'open' ? (
+            isSeated ? (
+              <button
+                onClick={() => onLeave(table)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer min-h-[44px]"
+              >
+                <LogOut className="w-4 h-4" />
+                取消报名（离座）
+              </button>
+            ) : isFull ? (
+              <div className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 text-slate-500 font-semibold text-xs sm:text-sm text-center min-h-[44px] flex items-center justify-center">
+                本桌当前已满员
+              </div>
+            ) : (
+              <button
+                onClick={() => onJoin(table)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs sm:text-sm shadow-xs transition-colors cursor-pointer min-h-[44px]"
+              >
+                <UserPlus className="w-4 h-4" />
+                加入本桌
+              </button>
+            )
+          ) : table.status === 'locked' ? (
+            <div className="flex-1 py-2.5 px-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-xs text-center min-h-[44px] flex items-center justify-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" />
+              麻将已凑齐4人锁定，不可自行退出
+            </div>
+          ) : (
+            <div className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 text-slate-500 font-semibold text-xs text-center min-h-[44px] flex items-center justify-center">
+              该牌桌已关闭
+            </div>
+          )}
+
+          {table.status === 'open' && isCreator && !isAdmin && (
+            <button
+              onClick={() => onCancelTable(table)}
+              title="解散我创建的牌桌"
+              className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 text-xs font-semibold transition-colors cursor-pointer min-h-[44px]"
+            >
+              <Trash2 className="w-4 h-4" />
+              解散
+            </button>
+          )}
+        </div>
+
+        {/* Club President Admin Control Strip */}
+        {isAdmin && (
+          <div className="pt-2 border-t border-dashed border-amber-300 space-y-2">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <span className="text-[11px] font-bold text-amber-800">社长管控：</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  onClick={() => setShowAdminAddPicker(v => !v)}
+                  className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold cursor-pointer"
+                >
+                  +指定加人
+                </button>
+                {table.status === 'locked' && (
+                  <button
+                    onClick={() => onAdminAction(table.id, { action: 'unlock' })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Unlock className="w-3 h-3" />
+                    解锁麻将桌
+                  </button>
+                )}
+                {table.status === 'closed' && (
+                  <button
+                    onClick={() => onAdminAction(table.id, { action: 'reopen' })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-bold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    重新开放
+                  </button>
+                )}
+                {table.status === 'open' && (
+                  <button
+                    onClick={() => onAdminAction(table.id, { action: 'close', reason: '社长手动关闭' })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                  >
+                    <XCircle className="w-3 h-3" />
+                    关闭
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (window.confirm(`确定永久删除牌桌《${table.game_name}》吗？`)) {
+                      onAdminAction(table.id, { action: 'delete' });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-100 text-rose-700 text-[11px] font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  删桌
+                </button>
+              </div>
+            </div>
+
+            {showAdminAddPicker && (
+              <div className="flex items-center gap-2">
+                <select
+                  value={adminAddMemberId}
+                  onChange={e => setAdminAddMemberId(e.target.value)}
+                  className="flex-1 text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                >
+                  <option value="">选择成员直接安排入座...</option>
+                  {members.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.class_name} - {m.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={!adminAddMemberId}
+                  onClick={() => {
+                    onAdminAction(table.id, { action: 'add_player', memberId: Number(adminAddMemberId) });
+                    setAdminAddMemberId('');
+                    setShowAdminAddPicker(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                >
+                  塞入座位
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
