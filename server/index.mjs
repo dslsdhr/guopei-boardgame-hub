@@ -16,7 +16,7 @@ import {
   importParsedData,
   refreshMissingCoversAsync
 } from './db.mjs';
-import { parseExcelBuffer, parseLockHours } from './excelSync.mjs';
+import { parseExcelBuffer, parseLockHours, exportExcelBuffer } from './excelSync.mjs';
 import {
   COVERS_DIR,
   searchCoversOnline,
@@ -1159,6 +1159,25 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM games WHERE id = ?').run(id);
         broadcastEvent('catalog_updated', {});
         return sendJson(req, res, 200, { ok: true });
+      }
+
+      // Admin Excel Export
+      if (req.method === 'GET' && pathname === '/api/admin/export-xlsx') {
+        const mode = urlObj.searchParams.get('mode') === 'full' ? 'full' : 'submit';
+        const members = db.prepare('SELECT id, name, class_name, role, preferred_category, notes FROM members ORDER BY id ASC').all();
+        const games = db.prepare('SELECT * FROM games ORDER BY is_available DESC, COALESCE(seq, 9999) ASC, id ASC').all();
+        const xlsxBuf = exportExcelBuffer({ members, games, mode });
+        const dateTag = formatDateYMD(getBeijingNow());
+        const fileName = mode === 'full'
+          ? `桌游社成员花名册与物资表_${dateTag}.xlsx`
+          : `国培桌游社成员花名册（上交版）_${dateTag}.xlsx`;
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          'Cache-Control': 'no-store'
+        });
+        res.end(xlsxBuf);
+        return;
       }
 
       // Admin Excel Import

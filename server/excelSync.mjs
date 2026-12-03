@@ -176,3 +176,132 @@ export function parseExcelBuffer(buffer) {
 
   return { members, games };
 }
+
+export function exportExcelBuffer({ members = [], games = [], mode = 'submit' }) {
+  const collator = new Intl.Collator('zh-CN', { numeric: true });
+  const roleRank = role => {
+    if (role === '社长') return 1;
+    if (role === '副社长') return 2;
+    if (role && role !== '普通成员') return 3;
+    return 4;
+  };
+
+  const sortedMembers = [...members].sort((a, b) => {
+    const ra = roleRank(a.role);
+    const rb = roleRank(b.role);
+    if (ra !== rb) return ra - rb;
+    if (ra < 4) return (a.id || 0) - (b.id || 0);
+    const cCmp = collator.compare(a.class_name || '', b.class_name || '');
+    if (cCmp !== 0) return cCmp;
+    return collator.compare(a.name || '', b.name || '');
+  });
+
+  const totalCount = sortedMembers.length;
+  const coreCount = sortedMembers.filter(m => m.role && m.role !== '普通成员').length;
+  const classCount = new Set(sortedMembers.map(m => m.class_name).filter(Boolean)).size;
+
+  const wb = XLSX.utils.book_new();
+
+  if (mode === 'submit') {
+    const aoa = [
+      ['国培桌游社成员花名册', '', '', '', ''],
+      [`成员总数：${totalCount} 人（社团骨干 ${coreCount} 人，普通成员 ${totalCount - coreCount} 人，覆盖 ${classCount} 个班级）`, '', '', '', ''],
+      ['序号', '姓名', '班级', '社团职务', '备注']
+    ];
+    sortedMembers.forEach((m, i) => {
+      const role = m.role || '普通成员';
+      aoa.push([
+        i + 1,
+        m.name,
+        m.class_name,
+        role,
+        role !== '普通成员' ? role : ''
+      ]);
+    });
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } }
+    ];
+    ws['!cols'] = [
+      { wch: 8 },
+      { wch: 16 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 22 }
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, '桌游社成员花名册');
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  }
+
+  // Full mode: 2 sheets (成员花名册 + 社内物资表), round-trip compatible with parseExcelBuffer
+  const rosterAoa = [
+    ['桌游社成员信息表（招新花名册）', '', '', '', ''],
+    [`总人数：${totalCount}（核心 ${coreCount} / 普通 ${totalCount - coreCount}）`, '', '', '', ''],
+    ['姓名 / 昵称 *', '班级', '成员类型', '第一志愿', '备注 / 细项偏好']
+  ];
+  sortedMembers.forEach(m => {
+    rosterAoa.push([
+      m.name,
+      m.class_name,
+      m.role || '普通成员',
+      m.preferred_category || '',
+      m.notes || ''
+    ]);
+  });
+  const ws1 = XLSX.utils.aoa_to_sheet(rosterAoa);
+  ws1['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } }
+  ];
+  ws1['!cols'] = [
+    { wch: 16 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 28 }
+  ];
+  XLSX.utils.book_append_sheet(wb, ws1, '成员花名册');
+
+  const inStockCnt = games.filter(g => g.is_available).length;
+  const invAoa = [
+    ['桌游社社内物资与桌游清单', '', '', '', '', '', '', '', '', ''],
+    [`物资总计：${games.length} 项 ｜ 已入库可借：${inStockCnt} 款 ｜ 未入库/待采购：${games.length - inStockCnt} 款`, '', '', '', '', '', '', '', '', ''],
+    ['序号', '物资名称', '桌游类型', '支持人数', '游玩时间', '推荐语（网页开桌吸引报名展示）', '来源', '持有人', '状态', '备注说明']
+  ];
+  games.forEach((g, idx) => {
+    const pText = g.min_players === g.max_players ? `${g.min_players}人` : `${g.min_players}-${g.max_players}人`;
+    invAoa.push([
+      idx + 1,
+      g.name,
+      g.sub_category || g.category,
+      pText,
+      g.duration_text || '',
+      g.tagline || '',
+      g.source_type || '',
+      g.holder || '',
+      g.status || (g.is_available ? '已入库' : '待采购'),
+      g.notes || ''
+    ]);
+  });
+  const ws2 = XLSX.utils.aoa_to_sheet(invAoa);
+  ws2['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } }
+  ];
+  ws2['!cols'] = [
+    { wch: 7 },
+    { wch: 30 },
+    { wch: 11 },
+    { wch: 11 },
+    { wch: 14 },
+    { wch: 44 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 32 }
+  ];
+  XLSX.utils.book_append_sheet(wb, ws2, '社内物资表');
+
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}

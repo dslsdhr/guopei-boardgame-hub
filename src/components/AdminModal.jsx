@@ -5,6 +5,7 @@ import {
   Users,
   Package,
   Upload,
+  Download,
   Plus,
   Search,
   Trash2,
@@ -258,6 +259,34 @@ export default function AdminModal({
     }
   };
 
+  const handleExportExcel = async (mode = 'submit') => {
+    try {
+      const res = await fetch(`/api/admin/export-xlsx?mode=${mode}`, {
+        headers: { 'X-Admin-Token': adminToken }
+      });
+      if (res.status === 401) {
+        onLogoutAdmin();
+        throw new Error('管理会话已过期，请重新输入密码');
+      }
+      if (!res.ok) throw new Error('导出失败，请稍后重试');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.download = mode === 'full'
+        ? `桌游社成员花名册与物资表_${dateStr}.xlsx`
+        : `国培桌游社成员花名册（上交版）_${dateStr}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showNotice(mode === 'full' ? '已导出完整《花名册与物资表.xlsx》' : '已导出《成员花名册（上交版）.xlsx》');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   const handleExcelFile = async e => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -362,7 +391,7 @@ export default function AdminModal({
           {[
             { id: 'games', label: `桌游库存管理 (${games.length})`, icon: Package },
             { id: 'members', label: `成员花名册 (${members.length})`, icon: Users },
-            { id: 'excel', label: '表格导入 & 密码', icon: Upload }
+            { id: 'excel', label: '导入导出 & 密码', icon: Upload }
           ].map(t => {
             const Icon = t.icon;
             return (
@@ -674,15 +703,25 @@ export default function AdminModal({
                 </div>
               </form>
 
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={memberSearch}
-                  onChange={e => setMemberSearch(e.target.value)}
-                  placeholder="搜索姓名或班级..."
-                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs"
-                />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={e => setMemberSearch(e.target.value)}
+                    placeholder="搜索姓名或班级..."
+                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleExportExcel('submit')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  导出上交版花名册 (.xlsx)
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
@@ -719,6 +758,34 @@ export default function AdminModal({
 
           {tab === 'excel' && (
             <div className="space-y-5">
+              <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+                <h3 className="text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Download className="w-4 h-4 text-emerald-600" />
+                  导出服务器最新花名册与物资表（含网页新增成员）
+                </h3>
+                <p className="text-xs text-emerald-800 leading-relaxed">
+                  实时导出当前数据库全部 <strong>{members.length} 名成员</strong> 与 <strong>{games.length} 项桌游物资</strong>。上交版按「社长/副社长/骨干 → 班级顺序」排版，可直接上交；完整版包含双工作表，可用于存档或二次编辑同步。
+                </p>
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleExportExcel('submit')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    导出上交版花名册 (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportExcel('full')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    导出完整花名册与物资表 (.xlsx)
+                  </button>
+                </div>
+              </div>
+
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <Upload className="w-4 h-4 text-indigo-600" />
