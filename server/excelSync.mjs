@@ -120,6 +120,7 @@ export function parseExcelBuffer(buffer) {
           type: row.findIndex(c => c.includes('类型')),
           players: row.findIndex(c => c.includes('人数')),
           duration: row.findIndex(c => c.includes('时间') || c.includes('时长')),
+          tagline: row.findIndex(c => c.includes('推荐语') || c.includes('安利')),
           source: row.findIndex(c => c === '来源' || c.includes('来源')),
           holder: row.findIndex(c => c.includes('持有人')),
           status: row.findIndex(c => c.includes('状态')),
@@ -142,12 +143,13 @@ export function parseExcelBuffer(buffer) {
         const playersText = colMap.players !== -1 ? String(r[colMap.players] || '').trim() : '';
         const { min, max } = parsePlayerRange(playersText, category);
         const lockHours = parseLockHours(durationText, category);
+        const tagline = colMap.tagline !== -1 ? String(r[colMap.tagline] || '').trim() : '';
         const status = colMap.status !== -1 ? String(r[colMap.status] || '').trim() : '';
         const notes = colMap.notes !== -1 ? String(r[colMap.notes] || '').trim() : '';
         const isAvailable = status.includes('已入库') || status.includes('可用') || status.includes('在库') ? 1 : 0;
         const stockCount = parseStockFromName(name, notes);
-        const localCover = (seqVal ? resolveLocalCover(`item_${seqVal}`) : null)
-          || resolveLocalCover(name, category)
+        const localCover = resolveLocalCover(name, category)
+          || (seqVal ? resolveLocalCover(`seq_${seqVal}`) : null)
           || getDefaultCoverByCategory(category);
 
         games.push({
@@ -159,6 +161,7 @@ export function parseExcelBuffer(buffer) {
           max_players: max,
           duration_text: durationText || `${lockHours}小时内`,
           lock_hours: lockHours,
+          tagline,
           source_type: colMap.source !== -1 ? String(r[colMap.source] || '').trim() : '',
           holder: colMap.holder !== -1 ? String(r[colMap.holder] || '').trim() : '',
           status: status || '待确认',

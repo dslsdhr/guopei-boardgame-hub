@@ -246,6 +246,11 @@ export default function TableCard({
                 <h3 className="font-bold text-sm sm:text-base leading-snug line-clamp-2 text-white">
                   {table.game_name}
                 </h3>
+                {table.tagline && (
+                  <p className="text-[11px] sm:text-xs font-semibold text-amber-200 bg-amber-400/15 border border-amber-300/30 px-2 py-0.5 rounded-lg mt-1 line-clamp-2 leading-snug">
+                    ✨ {table.tagline}
+                  </p>
+                )}
                 <p className="text-[11px] text-emerald-200/90 mt-1">
                   预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
                 </p>
@@ -304,6 +309,11 @@ export default function TableCard({
                 <h3 className="font-bold text-base sm:text-lg leading-snug text-white">
                   {table.game_name}
                 </h3>
+                {table.tagline && (
+                  <p className="text-xs font-semibold text-amber-200 bg-amber-400/15 border border-amber-300/30 px-2.5 py-1 rounded-lg mt-1 leading-snug">
+                    ✨ {table.tagline}
+                  </p>
+                )}
                 <p className="text-xs text-emerald-200/90 mt-1">
                   预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
                 </p>

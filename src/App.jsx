@@ -8,6 +8,7 @@ import {
   UserCheck,
   LogIn,
   MessageSquare,
+  Package,
   AlertTriangle,
   Sparkles,
   RefreshCw
@@ -17,6 +18,7 @@ import TableCard from './components/TableCard';
 import CreateTableModal from './components/CreateTableModal';
 import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
+import InventoryModal from './components/InventoryModal';
 import { getWeekDays, addDays, parseYMD } from './utils/dateUtils';
 
 const CATEGORY_FILTERS = [
@@ -56,6 +58,8 @@ export default function App() {
   // Modals
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createInitialGame, setCreateInitialGame] = useState(null);
+  const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [confirmPrompt, setConfirmPrompt] = useState(null);
   const [bannerToast, setBannerToast] = useState(null);
@@ -383,7 +387,18 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              onClick={() => setShowInventoryModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer"
+            >
+              <Package className="w-3.5 h-3.5 shrink-0" />
+              <span>桌游库</span>
+              <span className="hidden sm:inline text-[10px] px-1.5 rounded-full bg-emerald-600/40 text-emerald-200">
+                {games.filter(g => g.is_available).length}
+              </span>
+            </button>
+
             <a
               href="#club-forum"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
@@ -625,14 +640,24 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Floating Create Table Action Bar */}
+      {/* Bottom Floating Create Table & Inventory Action Bar */}
       <div className="fixed bottom-4 inset-x-0 z-20 px-4 pointer-events-none pb-safe">
-        <div className="max-w-md mx-auto flex justify-center">
+        <div className="max-w-md mx-auto flex items-center justify-center gap-2.5">
+          <button
+            onClick={() => setShowInventoryModal(true)}
+            className="pointer-events-auto py-3.5 px-4 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 font-extrabold text-xs sm:text-sm shadow-xl border border-slate-200 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Package className="w-4 h-4 text-emerald-600" />
+            桌游库存
+          </button>
           <button
             onClick={() => {
-              if (ensureLoggedIn()) setShowCreateModal(true);
+              if (ensureLoggedIn()) {
+                setCreateInitialGame(null);
+                setShowCreateModal(true);
+              }
             }}
-            className="pointer-events-auto w-full sm:w-auto sm:min-w-[240px] py-3.5 px-7 rounded-2xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white font-extrabold text-sm shadow-xl border border-slate-700 flex items-center justify-center gap-2 cursor-pointer"
+            className="pointer-events-auto flex-1 py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white font-extrabold text-xs sm:text-sm shadow-xl border border-slate-700 flex items-center justify-center gap-2 cursor-pointer"
           >
             <Plus className="w-5 h-5 text-emerald-400" />
             新建牌桌 · 发起组局
@@ -641,6 +666,24 @@ export default function App() {
       </div>
 
       {/* Modals */}
+      {showInventoryModal && (
+        <InventoryModal
+          games={games}
+          currentUser={currentUser}
+          isAdmin={Boolean(adminToken)}
+          ensureLoggedIn={ensureLoggedIn}
+          onOpenCreateWithGame={g => {
+            setShowInventoryModal(false);
+            if (ensureLoggedIn()) {
+              setCreateInitialGame(g);
+              setShowCreateModal(true);
+            }
+          }}
+          onRefresh={() => fetchBootstrap(selectedWeek)}
+          notify={notify}
+          onClose={() => setShowInventoryModal(false)}
+        />
+      )}
       {showLoginModal && (
         <LoginModal
           members={members}
@@ -669,9 +712,14 @@ export default function App() {
           games={games}
           existingTables={tables}
           mahjongConfig={mahjongConfig}
-          onClose={() => setShowCreateModal(false)}
+          initialGame={createInitialGame}
+          onClose={() => {
+            setShowCreateModal(false);
+            setCreateInitialGame(null);
+          }}
           onCreated={data => {
             setShowCreateModal(false);
+            setCreateInitialGame(null);
             if (data.weekKey && data.weekKey !== selectedWeek) {
               setSelectedWeek(data.weekKey);
             } else {

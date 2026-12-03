@@ -44,6 +44,7 @@ export default function CreateTableModal({
   games,
   existingTables,
   mahjongConfig,
+  initialGame,
   onClose,
   onCreated
 }) {
@@ -54,11 +55,11 @@ export default function CreateTableModal({
     return weekDays[4]?.ymd || weekDays[0]?.ymd; // Default Friday if viewing another week
   }, [weekDays, serverDate]);
 
-  const [category, setCategory] = useState('德美毛');
+  const [category, setCategory] = useState(initialGame?.category || '德美毛');
   const [playDate, setPlayDate] = useState(defaultDay);
   const [startHour, setStartHour] = useState(18);
   const [gameSource, setGameSource] = useState('社内提供');
-  const [selectedGameId, setSelectedGameId] = useState(null);
+  const [selectedGameId, setSelectedGameId] = useState(initialGame?.id || null);
   const [customGameName, setCustomGameName] = useState('');
   const [sourceProvider, setSourceProvider] = useState(currentUser?.name || '');
 
@@ -71,12 +72,13 @@ export default function CreateTableModal({
   const [pokerCustomName, setPokerCustomName] = useState('');
 
   // Players & Duration
-  const [maxPlayers, setMaxPlayers] = useState(4);
-  const [minPlayers, setMinPlayers] = useState(2);
-  const [lockHours, setLockHours] = useState(2);
+  const [maxPlayers, setMaxPlayers] = useState(initialGame ? Math.min(initialGame.max_players, 12) : 4);
+  const [minPlayers, setMinPlayers] = useState(initialGame ? Math.max(2, initialGame.min_players) : 2);
+  const [lockHours, setLockHours] = useState(initialGame?.lock_hours || 2);
 
-  // Special role mode
+  // Special role mode & Tagline
   const [creatorMode, setCreatorMode] = useState('player_and_special');
+  const [tagline, setTagline] = useState(initialGame?.tagline || '');
   const [notes, setNotes] = useState('');
 
   // Cover search
@@ -128,17 +130,19 @@ export default function CreateTableModal({
       const avail = games.filter(g => g.is_available && g.stock_count > 0 && g.category === category);
       if (avail.length > 0) {
         setGameSource('社内提供');
-        const first = avail[0];
+        const first = (initialGame && initialGame.category === category ? avail.find(x => x.id === initialGame.id) : null) || avail[0];
         setSelectedGameId(first.id);
         setMinPlayers(Math.max(2, first.min_players));
         setMaxPlayers(Math.min(first.max_players, 8));
         setLockHours(first.lock_hours);
+        setTagline(first.tagline || '');
       } else {
         setGameSource('自备');
         setSelectedGameId(null);
         setMinPlayers(2);
         setMaxPlayers(category === '狼人杀' || category === '血染钟楼' ? 8 : 6);
         setLockHours(category === '跑团' || category === '剧本杀' ? 3 : 2);
+        setTagline('');
       }
       if (category === '德美毛') {
         setCreatorMode('player_and_special');
@@ -192,6 +196,7 @@ export default function CreateTableModal({
     setMaxPlayers(Math.min(g.max_players, 12));
     setLockHours(g.lock_hours);
     setCoverUrl(g.cover_url);
+    setTagline(g.tagline || '');
   };
 
   const handleSearchCovers = async () => {
@@ -251,6 +256,7 @@ export default function CreateTableModal({
       mahjongRule,
       pokerVariant,
       creatorMode,
+      tagline: tagline.trim(),
       notes,
       coverUrl,
       creatorJoinsSeat: creatorMode === 'player' || creatorMode === 'player_and_special',
@@ -585,6 +591,11 @@ export default function CreateTableModal({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-bold text-slate-900 truncate">{g.name}</div>
+                          {g.tagline && (
+                            <div className="text-[10px] text-amber-800 font-medium truncate mt-0.5">
+                              ✨ {g.tagline}
+                            </div>
+                          )}
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {Math.max(2, g.min_players)}-{g.max_players}人 · 锁{g.lock_hours}h ({g.duration_text})
                           </div>
@@ -763,16 +774,32 @@ export default function CreateTableModal({
             </div>
           )}
 
-          {/* 6. Notes */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">备注说明（选填）</label>
-            <input
-              type="text"
-              value={notes}
-              onChange={e => setNotes(e.target.value)}
-              placeholder="如：活动室203集合 / 萌新友好包教会 / 剧本简介..."
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm"
-            />
+          {/* 6. Tagline & Notes */}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                本桌推荐语 / 安利标语（显示在牌桌上吸引同学上车，可修改）
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={tagline}
+                onChange={e => setTagline(e.target.value)}
+                placeholder="如：类似于21点的刺激翻牌 / 技能版欢乐飞行棋，包教包会！"
+                className="w-full px-3.5 py-2 bg-amber-50/50 border border-amber-200 rounded-xl text-xs sm:text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">备注说明（选填）</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder="如：活动室203集合 / 剧本简介..."
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm"
+              />
+            </div>
           </div>
         </div>
 

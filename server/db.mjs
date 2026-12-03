@@ -193,8 +193,8 @@ export function importParsedData({ members, games }, mode = 'merge') {
     }
 
     const upsertGame = db.prepare(`
-      INSERT INTO games (seq, name, category, sub_category, min_players, max_players, duration_text, lock_hours, source_type, holder, status, is_available, stock_count, cover_url, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO games (seq, name, category, sub_category, min_players, max_players, duration_text, lock_hours, tagline, source_type, holder, status, is_available, stock_count, cover_url, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(name) DO UPDATE SET
         seq = COALESCE(excluded.seq, games.seq),
         category = excluded.category,
@@ -203,12 +203,17 @@ export function importParsedData({ members, games }, mode = 'merge') {
         max_players = excluded.max_players,
         duration_text = excluded.duration_text,
         lock_hours = excluded.lock_hours,
+        tagline = CASE WHEN excluded.tagline != '' THEN excluded.tagline ELSE games.tagline END,
         source_type = excluded.source_type,
         holder = excluded.holder,
         status = excluded.status,
         is_available = excluded.is_available,
         stock_count = excluded.stock_count,
-        cover_url = CASE WHEN games.cover_url LIKE '/covers/net_%' OR games.cover_url LIKE '/covers/item_%' THEN games.cover_url ELSE excluded.cover_url END,
+        cover_url = CASE
+          WHEN excluded.cover_url LIKE '/covers/gstone_%' OR excluded.cover_url LIKE '/covers/club_%' THEN excluded.cover_url
+          WHEN games.cover_url LIKE '/covers/gstone_%' OR games.cover_url LIKE '/covers/net_%' THEN games.cover_url
+          ELSE excluded.cover_url
+        END,
         notes = excluded.notes
     `);
 
@@ -222,6 +227,7 @@ export function importParsedData({ members, games }, mode = 'merge') {
         g.max_players,
         g.duration_text,
         g.lock_hours,
+        g.tagline || '',
         g.source_type,
         g.holder,
         g.status,
@@ -241,6 +247,16 @@ export function importParsedData({ members, games }, mode = 'merge') {
 }
 
 export function initDatabase() {
+  // Safe schema migrations for existing SQLite databases
+  const migrations = [
+    "ALTER TABLE games ADD COLUMN tagline TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE games ADD COLUMN contributor_member_id INTEGER",
+    "ALTER TABLE tables_room ADD COLUMN tagline TEXT NOT NULL DEFAULT ''"
+  ];
+  for (const sql of migrations) {
+    try { db.exec(sql); } catch {}
+  }
+
   if (!getSetting('admin_password_hash')) {
     setSetting('admin_password_hash', hashPassword('888888'));
   }

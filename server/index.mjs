@@ -24,6 +24,7 @@ import {
   ensureGameCover,
   getDefaultCoverByCategory
 } from './coverSearch.mjs';
+import { lookupBoardGameSmart, cacheGstoneCover } from './gstoneService.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -374,6 +375,120 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { coverUrl: localUrl });
     }
 
+    // Gstone (集石) Smart Metadata & Cover Lookup API
+    if (req.method === 'GET' && pathname === '/api/gstone/lookup') {
+      const q = (urlObj.searchParams.get('q') || '').trim();
+      if (!q) return sendJson(req, res, 400, { error: '请输入要查询的桌游名称' });
+      const items = await lookupBoardGameSmart(q);
+      return sendJson(req, res, 200, { items });
+    }
+
+    // Member Self-Service Upload / Share Own Board Game API
+    if (req.method === 'POST' && pathname === '/api/games/contribute') {
+      const body = await readJsonBody(req);
+      const member = db.prepare('SELECT * FROM members WHERE id = ?').get(Number(body.memberId));
+      if (!member) return sendJson(req, res, 400, { error: '请先在右上角选择班级与姓名登录后再上传桌游' });
+
+      const name = String(body.name || '').trim();
+      if (!name) return sendJson(req, res, 400, { error: '请输入桌游名称' });
+      const category = String(body.category || '德美毛').trim();
+      const subCat = String(body.sub_category || category).trim();
+      const minP = Math.max(2, Number(body.min_players) || 2);
+      const maxP = Math.max(minP, Number(body.max_players) || 4);
+      const durText = String(body.duration_text || '30-60分钟').trim();
+      const lockH = body.lock_hours ? Math.max(1, Math.min(8, Number(body.lock_hours))) : parseLockHours(durText, category);
+      const stock = Math.max(1, Math.min(20, Number(body.stock_count) || 1));
+      const tagline = String(body.tagline || '').trim().slice(0, 120);
+      const notes = String(body.notes || '').trim().slice(0, 200);
+
+      let coverUrl = String(body.cover_url || '').trim();
+      if (body.cover_base64 && typeof body.cover_base64 === 'string' && body.cover_base64.startsWith('data:image/')) {
+        const cleanB64 = body.cover_base64.replace(/^data:image\/\w+;base64,/, '');
+        const imgBuf = Buffer.from(cleanB64, 'base64');
+        if (imgBuf.length > 500 && imgBuf.length <= 3 * 1024 * 1024) {
+          const fname = `user_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.jpg`;
+          fs.writeFileSync(path.join(COVERS_DIR, fname), imgBuf);
+          coverUrl = `/covers/${fname}`;
+        }
+      } else if (coverUrl.startsWith('http')) {
+        coverUrl = (await cacheGstoneCover(coverUrl, name)) || '';
+      }
+      if (!coverUrl) {
+        coverUrl = await ensureGameCover(name, category);
+      }
+
+      const existing = db.prepare('SELECT * FROM games WHERE name = ?').get(name);
+      if (existing) {
+        if (!existing.is_available) {
+          db.prepare(`
+            UPDATE games
+            SET category = ?, sub_category = ?, min_players = ?, max_players = ?, duration_text = ?,
+                lock_hours = ?, tagline = CASE WHEN ? != '' THEN ? ELSE tagline END,
+                source_type = '个人持有', holder = ?, contributor_member_id = ?,
+                status = '已入库', is_available = 1, stock_count = ?, cover_url = ?,
+                notes = CASE WHEN ? != '' THEN ? ELSE notes END
+            WHERE id = ?
+          `).run(
+            category, subCat, minP, maxP, durText, lockH,
+            tagline, tagline, member.name, member.id, stock, coverUrl || existing.cover_url,
+            notes, notes, existing.id
+          );
+          broadcastEvent('catalog_updated', {});
+          return sendJson(req, res, 200, { ok: true, id: existing.id, merged: 'upgraded' });
+        } else {
+          // Pool stock with existing holder
+          const holders = existing.holder ? existing.holder.split('、') : [];
+          if (!holders.includes(member.name)) holders.push(member.name);
+          const nextStock = existing.stock_count + stock;
+          db.prepare(`
+            UPDATE games
+            SET holder = ?, stock_count = ?,
+                tagline = CASE WHEN ? != '' THEN ? ELSE tagline END,
+                cover_url = CASE WHEN ? != '' THEN ? ELSE cover_url END
+            WHERE id = ?
+          `).run(
+            holders.join('、'), nextStock,
+            tagline, tagline,
+            coverUrl, coverUrl,
+            existing.id
+          );
+          broadcastEvent('catalog_updated', {});
+          return sendJson(req, res, 200, { ok: true, id: existing.id, merged: 'pooled', stockCount: nextStock });
+        }
+      }
+
+      const info = db.prepare(`
+        INSERT INTO games (
+          name, category, sub_category, min_players, max_players, duration_text,
+          lock_hours, tagline, source_type, holder, contributor_member_id,
+          status, is_available, stock_count, cover_url, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '个人持有', ?, ?, '已入库', 1, ?, ?, ?)
+      `).run(
+        name, category, subCat, minP, maxP, durText,
+        lockH, tagline, member.name, member.id,
+        stock, coverUrl, notes
+      );
+      broadcastEvent('catalog_updated', {});
+      return sendJson(req, res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+    }
+
+    const memberGameMatch = pathname.match(/^\/api\/games\/(\d+)\/mine$/);
+    if (memberGameMatch && req.method === 'DELETE') {
+      const gameId = Number(memberGameMatch[1]);
+      const body = await readJsonBody(req).catch(() => ({}));
+      const memberId = Number(body.memberId);
+      const game = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId);
+      if (!game) return sendJson(req, res, 404, { error: '桌游不存在' });
+      const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId);
+      const isOwner = member && (game.contributor_member_id === memberId || game.holder === member.name);
+      if (!isOwner && !verifyAdminReq(req)) {
+        return sendJson(req, res, 403, { error: '仅上传者本人或社长可撤回该桌游' });
+      }
+      db.prepare('DELETE FROM games WHERE id = ?').run(gameId);
+      broadcastEvent('catalog_updated', {});
+      return sendJson(req, res, 200, { ok: true });
+    }
+
     // Precheck before creating table
     if (req.method === 'POST' && pathname === '/api/tables/precheck') {
       const body = await readJsonBody(req);
@@ -456,6 +571,7 @@ const server = http.createServer(async (req, res) => {
       let mahjongRule = String(body.mahjongRule || '').trim();
       let pokerVariant = String(body.pokerVariant || '').trim();
       let coverUrl = String(body.coverUrl || '').trim();
+      let tagline = String(body.tagline || '').trim().slice(0, 120);
 
       if (category === '麻将') {
         if (!mahjongRule) return sendJson(req, res, 400, { error: '请选择或填写麻将规则类型' });
@@ -494,6 +610,7 @@ const server = http.createServer(async (req, res) => {
           maxPlayers = Math.min(Math.max(minPlayers, Number(body.maxPlayers) || g.max_players), Math.max(g.max_players, 18));
           lockHours = g.lock_hours;
           if (!coverUrl) coverUrl = g.cover_url;
+          if (!tagline && g.tagline) tagline = g.tagline;
         } else {
           gameId = null;
           if (!gameName) return sendJson(req, res, 400, { error: '请输入桌游/剧本/模组名称' });
@@ -545,14 +662,14 @@ const server = http.createServer(async (req, res) => {
         const info = db.prepare(`
           INSERT INTO tables_room (
             week_key, play_date, start_hour, end_hour, lock_hours,
-            category, game_id, game_name, cover_url, game_source, source_provider,
+            category, game_id, game_name, cover_url, tagline, game_source, source_provider,
             min_players, max_players, mahjong_rule, poker_variant,
             special_role_title, special_role_member_id, special_role_name, special_role_class, special_role_seated,
             notes, creator_member_id, creator_name, creator_class, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
         `).run(
           weekKey, playDate, startHour, endHour, lockHours,
-          category, gameId, gameName, coverUrl || getDefaultCoverByCategory(category), gameSource, sourceProvider,
+          category, gameId, gameName, coverUrl || getDefaultCoverByCategory(category), tagline, gameSource, sourceProvider,
           minPlayers, maxPlayers, mahjongRule, pokerVariant,
           specialRoleTitle, specialMemberId, specialName, specialClass, specialSeated,
           String(body.notes || '').trim(), creator.id, creator.name, creator.class_name, nowIso
@@ -980,11 +1097,12 @@ const server = http.createServer(async (req, res) => {
 
         try {
           const info = db.prepare(`
-            INSERT INTO games (name, category, sub_category, min_players, max_players, duration_text, lock_hours, source_type, holder, status, is_available, stock_count, cover_url, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO games (name, category, sub_category, min_players, max_players, duration_text, lock_hours, tagline, source_type, holder, status, is_available, stock_count, cover_url, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             name, category, String(body.sub_category || category).trim(),
             minP, maxP, durText, lockH,
+            String(body.tagline || '').trim(),
             String(body.source_type || '社内采购').trim(),
             String(body.holder || '').trim(),
             status, isAvail, stock, coverUrl,
@@ -1017,6 +1135,7 @@ const server = http.createServer(async (req, res) => {
         const isAvail = body.is_available !== undefined ? (body.is_available ? 1 : 0) : existing.is_available;
         const stock = body.stock_count !== undefined ? Math.max(0, Number(body.stock_count)) : existing.stock_count;
         const holder = body.holder !== undefined ? String(body.holder).trim() : existing.holder;
+        const tagline = body.tagline !== undefined ? String(body.tagline).trim() : (existing.tagline || '');
         const notes = body.notes !== undefined ? String(body.notes).trim() : existing.notes;
 
         let coverUrl = body.cover_url !== undefined ? String(body.cover_url).trim() : existing.cover_url;
@@ -1027,9 +1146,9 @@ const server = http.createServer(async (req, res) => {
         db.prepare(`
           UPDATE games
           SET name = ?, category = ?, min_players = ?, max_players = ?, duration_text = ?,
-              lock_hours = ?, holder = ?, status = ?, is_available = ?, stock_count = ?, cover_url = ?, notes = ?
+              lock_hours = ?, tagline = ?, holder = ?, status = ?, is_available = ?, stock_count = ?, cover_url = ?, notes = ?
           WHERE id = ?
-        `).run(name, category, minP, maxP, durText, lockH, holder, status, isAvail, stock, coverUrl, notes, id);
+        `).run(name, category, minP, maxP, durText, lockH, tagline, holder, status, isAvail, stock, coverUrl, notes, id);
 
         broadcastEvent('catalog_updated', {});
         return sendJson(req, res, 200, { ok: true });

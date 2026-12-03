@@ -52,6 +52,7 @@ export default function AdminModal({
   const [gStatus, setGStatus] = useState('已入库');
   const [gIsAvail, setGIsAvail] = useState(true);
   const [gCover, setGCover] = useState('');
+  const [gTagline, setGTagline] = useState('');
   const [gNotes, setGNotes] = useState('');
   const [coverResults, setCoverResults] = useState([]);
   const [searchingCover, setSearchingCover] = useState(false);
@@ -127,6 +128,7 @@ export default function AdminModal({
       setGStatus(g.status || '已入库');
       setGIsAvail(Boolean(g.is_available));
       setGCover(g.cover_url || '');
+      setGTagline(g.tagline || '');
       setGNotes(g.notes || '');
       setCoverResults([]);
       setShowAddGame(true);
@@ -143,6 +145,7 @@ export default function AdminModal({
       setGStatus('已入库');
       setGIsAvail(true);
       setGCover('');
+      setGTagline('');
       setGNotes('');
       setCoverResults([]);
       setShowAddGame(true);
@@ -153,10 +156,28 @@ export default function AdminModal({
     if (!gName.trim()) return;
     setSearchingCover(true);
     try {
-      const r = await fetch(`/api/covers/search?q=${encodeURIComponent(gName.trim())}`);
-      const d = await r.json();
-      setCoverResults(d.items || []);
-      if (d.items?.length > 0) setGCover(d.items[0].remoteUrl);
+      const [gstoneRes, coverRes] = await Promise.all([
+        fetch(`/api/gstone/lookup?q=${encodeURIComponent(gName.trim())}`).then(r => r.json()).catch(() => ({ items: [] })),
+        fetch(`/api/covers/search?q=${encodeURIComponent(gName.trim())}`).then(r => r.json()).catch(() => ({ items: [] }))
+      ]);
+      const topGstone = gstoneRes?.items?.[0];
+      if (topGstone) {
+        if (topGstone.minPlayers) setGMinP(topGstone.minPlayers);
+        if (topGstone.maxPlayers) setGMaxP(topGstone.maxPlayers);
+        if (topGstone.durationText) setGDur(topGstone.durationText);
+        if (topGstone.lockHours) setGLockH(topGstone.lockHours);
+        if (topGstone.category) setGCategory(topGstone.category);
+        if (topGstone.remoteCover) setGCover(topGstone.remoteCover);
+      }
+      const gstoneCovers = (gstoneRes?.items || [])
+        .filter(it => it.remoteCover)
+        .map(it => ({ remoteUrl: it.remoteCover, title: it.name }));
+      const merged = [
+        ...gstoneCovers,
+        ...(coverRes.items || [])
+      ];
+      setCoverResults(merged.slice(0, 6));
+      if (!topGstone?.remoteCover && merged.length > 0) setGCover(merged[0].remoteUrl);
     } finally {
       setSearchingCover(false);
     }
@@ -177,6 +198,7 @@ export default function AdminModal({
         status: gIsAvail ? '已入库' : (gStatus === '已入库' ? '待采购' : gStatus),
         is_available: gIsAvail ? 1 : 0,
         cover_url: gCover,
+        tagline: gTagline,
         notes: gNotes
       };
       if (editingGame) {
@@ -455,10 +477,10 @@ export default function AdminModal({
                         type="button"
                         onClick={handleSearchGameCover}
                         disabled={searchingCover}
-                        className="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                        className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
                       >
                         {searchingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                        搜封面
+                        集石拉取
                       </button>
                     </div>
                     <select
@@ -513,6 +535,14 @@ export default function AdminModal({
                       </span>
                     </label>
                   </div>
+
+                  <input
+                    type="text"
+                    value={gTagline}
+                    onChange={e => setGTagline(e.target.value)}
+                    placeholder="✨ 一句话推荐语（开桌卡片展示吸引报名，如：类似于21点的刺激翻牌 / 技能版飞行棋）"
+                    className="w-full px-3 py-2 bg-amber-50/60 border border-amber-300 rounded-xl text-xs"
+                  />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
