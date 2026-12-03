@@ -622,6 +622,10 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      if (tagline.includes('动物社交潜规则') && !gameName.includes('动物礼仪师')) {
+        tagline = '';
+      }
+
       const endHour = startHour + lockHours;
       const creatorMode = String(body.creatorMode || 'player');
       // creatorMode:
@@ -1159,6 +1163,39 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM games WHERE id = ?').run(id);
         broadcastEvent('catalog_updated', {});
         return sendJson(req, res, 200, { ok: true });
+      }
+
+      // Admin Self-Update Hotpatch (Zero-DB-Touch Code & Static Bundle Update)
+      if (req.method === 'POST' && pathname === '/api/admin/self-update') {
+        const expectedSha = String(req.headers['x-sha256'] || '').trim().toLowerCase();
+        if (!expectedSha || expectedSha.length !== 64) {
+          return sendJson(req, res, 400, { error: 'Missing X-SHA256 header' });
+        }
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 20 * 1024 * 1024) {
+            return sendJson(req, res, 413, { error: 'Bundle too large' });
+          }
+          chunks.push(chunk);
+        }
+        const buf = Buffer.concat(chunks);
+        const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+        if (actualSha !== expectedSha) {
+          return sendJson(req, res, 400, { error: `SHA256 mismatch: got ${actualSha}` });
+        }
+        const { execFileSync } = await import('node:child_process');
+        const os = await import('node:os');
+        const appRoot = path.resolve(__dirname, '..');
+        const tmpZip = path.join(os.default.tmpdir(), `bgh_hotpatch_${Date.now()}.zip`);
+        fs.writeFileSync(tmpZip, buf);
+        fs.rmSync(DIST_DIR, { recursive: true, force: true });
+        execFileSync('tar.exe', ['-xf', tmpZip, '-C', appRoot]);
+        try { fs.unlinkSync(tmpZip); } catch {}
+        sendJson(req, res, 200, { ok: true, updatedBytes: buf.length });
+        setTimeout(() => process.exit(0), 250);
+        return;
       }
 
       // Admin Excel Export

@@ -13,7 +13,7 @@ import {
   Loader2,
   PenSquare
 } from 'lucide-react';
-import { getAvatarColor, shortenClassName, formatForumTime } from '../utils/dateUtils';
+import { shortenClassName, formatForumTime } from '../utils/dateUtils';
 
 const FORUM_TAGS = ['全部话题', '约局捞人', '桌游安利', '战报复盘', '规则提问', '闲聊水贴'];
 const POST_TAGS = ['约局捞人', '桌游安利', '战报复盘', '规则提问', '闲聊水贴'];
@@ -430,30 +430,25 @@ export default function ForumSection({
               >
                 {/* Author & Meta Header */}
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-8 h-8 rounded-full ${getAvatarColor(post.author_name)} text-white text-xs font-bold flex items-center justify-center shrink-0`}
-                    >
-                      {post.author_name.slice(0, 1)}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs sm:text-sm font-bold text-slate-900">{post.author_name}</span>
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                        {shortenClassName(post.author_class)}
+                      </span>
+                      {post.author_role && post.author_role !== '普通成员' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                          {post.author_role}
+                        </span>
+                      )}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900">{post.author_name}</span>
-                        <span className="text-[11px] text-slate-500">{shortenClassName(post.author_class)}</span>
-                        {post.author_role && post.author_role !== '普通成员' && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
-                            {post.author_role}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
-                        <span>发布于 {formatForumTime(post.created_at)}</span>
-                        {post.reply_count > 0 && (
-                          <span className="text-indigo-600 font-medium">
-                            · 最新回帖 {post.last_reply_author} ({formatForumTime(post.last_activity_at)})
-                          </span>
-                        )}
-                      </div>
+                    <div className="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap mt-0.5">
+                      <span>发布于 {formatForumTime(post.created_at)}</span>
+                      {post.reply_count > 0 && (
+                        <span className="text-indigo-600 font-medium">
+                          · 最新回帖 {post.last_reply_author} ({formatForumTime(post.last_activity_at)})
+                        </span>
+                      )}
                     </div>
                   </div>
 

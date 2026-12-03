@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   X,
   AlertTriangle,
@@ -55,11 +55,16 @@ export default function CreateTableModal({
     return weekDays[4]?.ymd || weekDays[0]?.ymd; // Default Friday if viewing another week
   }, [weekDays, serverDate]);
 
+  const defaultClubGame = useMemo(() => {
+    if (initialGame) return initialGame;
+    return games.find(g => g.is_available && g.stock_count > 0 && g.category === '德美毛') || null;
+  }, []);
+
   const [category, setCategory] = useState(initialGame?.category || '德美毛');
   const [playDate, setPlayDate] = useState(defaultDay);
   const [startHour, setStartHour] = useState(18);
-  const [gameSource, setGameSource] = useState('社内提供');
-  const [selectedGameId, setSelectedGameId] = useState(initialGame?.id || null);
+  const [gameSource, setGameSource] = useState(defaultClubGame ? '社内提供' : '自备');
+  const [selectedGameId, setSelectedGameId] = useState(defaultClubGame?.id || null);
   const [customGameName, setCustomGameName] = useState('');
   const [sourceProvider, setSourceProvider] = useState(currentUser?.name || '');
 
@@ -72,13 +77,14 @@ export default function CreateTableModal({
   const [pokerCustomName, setPokerCustomName] = useState('');
 
   // Players & Duration
-  const [maxPlayers, setMaxPlayers] = useState(initialGame ? Math.min(initialGame.max_players, 12) : 4);
-  const [minPlayers, setMinPlayers] = useState(initialGame ? Math.max(2, initialGame.min_players) : 2);
-  const [lockHours, setLockHours] = useState(initialGame?.lock_hours || 2);
+  const [maxPlayers, setMaxPlayers] = useState(defaultClubGame ? Math.min(defaultClubGame.max_players, 12) : 4);
+  const [minPlayers, setMinPlayers] = useState(defaultClubGame ? Math.max(2, defaultClubGame.min_players) : 2);
+  const [lockHours, setLockHours] = useState(defaultClubGame?.lock_hours || 2);
 
   // Special role mode & Tagline
   const [creatorMode, setCreatorMode] = useState('player_and_special');
-  const [tagline, setTagline] = useState(initialGame?.tagline || '');
+  const [tagline, setTagline] = useState(defaultClubGame?.tagline || '');
+  const [isTaglineManual, setIsTaglineManual] = useState(false);
   const [notes, setNotes] = useState('');
 
   // Cover search
@@ -107,18 +113,25 @@ export default function CreateTableModal({
     });
   }, [games, category]);
 
-  // Reset sensible defaults when category changes
-  useEffect(() => {
+  // Reset sensible defaults ONLY when user switches category (never re-trigger on background SSE refreshes)
+  const handleCategoryChange = nextCat => {
+    setCategory(nextCat);
     setErrorMsg('');
     setCoverUrl('');
     setCoverCandidates([]);
-    if (category === '麻将') {
+    setCustomGameName('');
+    setIsTaglineManual(false);
+
+    if (nextCat === '麻将') {
+      setSelectedGameId(null);
       setMinPlayers(4);
       setMaxPlayers(4);
       setLockHours(mahjongConfig?.lockHours || 2);
       setCreatorMode('player');
       setGameSource((mahjongConfig?.clubStock || 0) > 0 ? '社内提供' : '自备');
-    } else if (category === '扑克') {
+      setTagline('');
+    } else if (nextCat === '扑克') {
+      setSelectedGameId(null);
       setPokerPreset('掼蛋');
       setMinPlayers(2);
       setMaxPlayers(4);
@@ -126,11 +139,12 @@ export default function CreateTableModal({
       setCreatorMode('player');
       const hasClubPoker = games.some(g => g.category === '扑克' && g.is_available && g.stock_count > 0);
       setGameSource(hasClubPoker ? '社内提供' : '自备');
+      setTagline('');
     } else {
-      const avail = games.filter(g => g.is_available && g.stock_count > 0 && g.category === category);
+      const avail = games.filter(g => g.is_available && g.stock_count > 0 && g.category === nextCat);
       if (avail.length > 0) {
         setGameSource('社内提供');
-        const first = (initialGame && initialGame.category === category ? avail.find(x => x.id === initialGame.id) : null) || avail[0];
+        const first = avail[0];
         setSelectedGameId(first.id);
         setMinPlayers(Math.max(2, first.min_players));
         setMaxPlayers(Math.min(first.max_players, 8));
@@ -140,19 +154,17 @@ export default function CreateTableModal({
         setGameSource('自备');
         setSelectedGameId(null);
         setMinPlayers(2);
-        setMaxPlayers(category === '狼人杀' || category === '血染钟楼' ? 8 : 6);
-        setLockHours(category === '跑团' || category === '剧本杀' ? 3 : 2);
+        setMaxPlayers(nextCat === '狼人杀' || nextCat === '血染钟楼' ? 8 : 6);
+        setLockHours(nextCat === '跑团' || nextCat === '剧本杀' ? 3 : 2);
         setTagline('');
       }
-      if (category === '德美毛') {
+      if (nextCat === '德美毛') {
         setCreatorMode('player_and_special');
-      } else if (['狼人杀', '血染钟楼', '跑团', '剧本杀'].includes(category)) {
-        setCreatorMode('player');
       } else {
         setCreatorMode('player');
       }
     }
-  }, [category, games, mahjongConfig]);
+  };
 
   // Compute stock availability map for club games on playDate + startHour
   const gameAvailabilityMap = useMemo(() => {
@@ -181,10 +193,45 @@ export default function CreateTableModal({
   const handleSourceSwitch = src => {
     setGameSource(src);
     setErrorMsg('');
-    if (src === '待定') {
-      setPendingAlertBanner(true);
+    setPendingAlertBanner(src === '待定');
+
+    if (category === '麻将' || category === '扑克') {
+      if (!isTaglineManual) setTagline('');
+      return;
+    }
+
+    if (src === '社内提供') {
+      const target = categoryClubGames.find(g => g.id === selectedGameId) || categoryClubGames[0] || null;
+      setSelectedGameId(target?.id || null);
+      if (target) {
+        setMinPlayers(Math.max(2, target.min_players));
+        setMaxPlayers(Math.min(target.max_players, 12));
+        setLockHours(target.lock_hours);
+        setCoverUrl(target.cover_url || '');
+        if (!isTaglineManual) setTagline(target.tagline || '');
+      } else if (!isTaglineManual) {
+        setTagline('');
+      }
     } else {
-      setPendingAlertBanner(false);
+      // Switched to 自备 or 待定: clear club selection & reset auto-tagline so previous club game tagline never leaks!
+      setSelectedGameId(null);
+      setCoverUrl('');
+      setCoverCandidates([]);
+      if (!isTaglineManual) {
+        const matched = customGameName.trim()
+          ? games.find(g => g.name.toLowerCase() === customGameName.trim().toLowerCase())
+          : null;
+        setTagline(matched?.tagline || '');
+      }
+    }
+  };
+
+  const handleCustomGameNameChange = val => {
+    setCustomGameName(val);
+    if (!isTaglineManual) {
+      const trimmed = val.trim().toLowerCase();
+      const matched = trimmed ? games.find(g => g.name.toLowerCase() === trimmed) : null;
+      setTagline(matched?.tagline || '');
     }
   };
 
@@ -196,6 +243,7 @@ export default function CreateTableModal({
     setMaxPlayers(Math.min(g.max_players, 12));
     setLockHours(g.lock_hours);
     setCoverUrl(g.cover_url);
+    setIsTaglineManual(false);
     setTagline(g.tagline || '');
   };
 
@@ -210,11 +258,22 @@ export default function CreateTableModal({
     setSearchingCover(true);
     setErrorMsg('');
     try {
-      const res = await fetch(`/api/covers/search?q=${encodeURIComponent(q.trim())}`);
-      const data = await res.json();
-      setCoverCandidates(data.items || []);
-      if (data.items?.length > 0 && !coverUrl) {
-        setCoverUrl(data.items[0].remoteUrl);
+      const [gstoneRes, coverRes] = await Promise.all([
+        fetch(`/api/gstone/lookup?q=${encodeURIComponent(q.trim())}`).then(r => r.json()).catch(() => ({ items: [] })),
+        fetch(`/api/covers/search?q=${encodeURIComponent(q.trim())}`).then(r => r.json()).catch(() => ({ items: [] }))
+      ]);
+      const gsCovers = (gstoneRes.items || [])
+        .filter(it => it.remoteCover)
+        .map(it => ({ remoteUrl: it.remoteCover, title: it.name }));
+      const merged = [...gsCovers, ...(coverRes.items || [])].slice(0, 6);
+      setCoverCandidates(merged);
+      if (merged.length > 0) {
+        setCoverUrl(merged[0].remoteUrl);
+      }
+      if (gstoneRes.items?.[0] && category !== '麻将' && category !== '扑克') {
+        const top = gstoneRes.items[0];
+        if (top.maxPlayers) setMaxPlayers(Math.min(18, Math.max(2, top.maxPlayers)));
+        if (top.lockHours) setLockHours(Math.min(6, Math.max(1, top.lockHours)));
       }
     } catch {
       setErrorMsg('联网搜图失败，提交时将自动匹配分类封面');
@@ -365,7 +424,7 @@ export default function CreateTableModal({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setCategory(c.id)}
+                  onClick={() => handleCategoryChange(c.id)}
                   className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                     category === c.id
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
@@ -640,7 +699,7 @@ export default function CreateTableModal({
                   type="text"
                   list="catalog-game-suggestions"
                   value={customGameName}
-                  onChange={e => setCustomGameName(e.target.value)}
+                  onChange={e => handleCustomGameNameChange(e.target.value)}
                   placeholder="如：方舟动物园、染·暗流涌动、CoC毒汤模组..."
                   className="flex-1 px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm"
                 />
@@ -784,8 +843,11 @@ export default function CreateTableModal({
                 type="text"
                 maxLength={100}
                 value={tagline}
-                onChange={e => setTagline(e.target.value)}
-                placeholder="如：类似于21点的刺激翻牌 / 技能版欢乐飞行棋，包教包会！"
+                onChange={e => {
+                  setIsTaglineManual(true);
+                  setTagline(e.target.value);
+                }}
+                placeholder="选填，如：新手友好包教包会 / 三缺一速来！"
                 className="w-full px-3.5 py-2 bg-amber-50/50 border border-amber-200 rounded-xl text-xs sm:text-sm"
               />
             </div>

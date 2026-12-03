@@ -257,6 +257,15 @@ export function initDatabase() {
     try { db.exec(sql); } catch {}
   }
 
+  // Clean up any non-动物礼仪师 tables that accidentally inherited 动物礼仪师's default tagline
+  try {
+    db.prepare(`
+      UPDATE tables_room
+      SET tagline = ''
+      WHERE tagline LIKE '%动物社交潜规则%' AND game_name NOT LIKE '%动物礼仪师%'
+    `).run();
+  } catch {}
+
   if (!getSetting('admin_password_hash')) {
     setSetting('admin_password_hash', hashPassword('888888'));
   }

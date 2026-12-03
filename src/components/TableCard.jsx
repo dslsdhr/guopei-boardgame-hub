@@ -15,29 +15,24 @@ import {
   HandHeart,
   X
 } from 'lucide-react';
-import { formatPlayDateBadge, shortenClassName, getAvatarColor } from '../utils/dateUtils';
+import { formatPlayDateBadge, shortenClassName } from '../utils/dateUtils';
 
 function SeatSlot({ seatIndex, player, isMe, isOpen, onJoin, onAdminKick, isAdmin }) {
   if (player) {
     return (
       <div
-        className={`relative flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition-colors min-h-[44px] ${
+        className={`relative flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition-colors min-h-[44px] ${
           isMe
             ? 'bg-amber-50 border-amber-400 text-amber-950 shadow-xs'
             : 'bg-white border-slate-200/90 text-slate-800'
         }`}
       >
-        <div
-          className={`w-7 h-7 rounded-full ${getAvatarColor(player.member_name)} text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs`}
-        >
-          {player.member_name.slice(0, 1)}
-        </div>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-bold truncate leading-tight flex items-center gap-1">
-            <span>{player.member_name}</span>
-            {isMe && <span className="text-[10px] text-amber-700 font-semibold">(我)</span>}
+          <div className="text-xs sm:text-[13px] font-bold leading-snug flex items-center gap-1 flex-wrap">
+            <span className="break-all">{player.member_name}</span>
+            {isMe && <span className="text-[10px] text-amber-700 font-semibold shrink-0">(我)</span>}
           </div>
-          <div className="text-[10px] text-slate-500 truncate leading-tight">
+          <div className="text-[10px] text-slate-500 truncate leading-tight mt-0.5">
             {shortenClassName(player.member_class)}
           </div>
         </div>
@@ -46,9 +41,9 @@ function SeatSlot({ seatIndex, player, isMe, isOpen, onJoin, onAdminKick, isAdmi
             onClick={() => onAdminKick(player)}
             title="移出该成员"
             aria-label={`移出 ${player.member_name}`}
-            className="w-6 h-6 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3 h-3" />
           </button>
         )}
       </div>
