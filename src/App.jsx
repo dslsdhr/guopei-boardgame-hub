@@ -19,6 +19,7 @@ import CreateTableModal from './components/CreateTableModal';
 import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
 import InventoryModal from './components/InventoryModal';
+import ShareTableModal from './components/ShareTableModal';
 import { getWeekDays, addDays, parseYMD } from './utils/dateUtils';
 
 const CATEGORY_FILTERS = [
@@ -61,6 +62,15 @@ export default function App() {
   const [createInitialGame, setCreateInitialGame] = useState(null);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [shareModalState, setShareModalState] = useState(null); // { table, justCreated }
+  const [highlightTableId, setHighlightTableId] = useState(() => {
+    const tParam = new URLSearchParams(window.location.search).get('table');
+    return tParam && /^\d+$/.test(tParam) ? Number(tParam) : null;
+  });
+  const [pendingScrollTableId, setPendingScrollTableId] = useState(() => {
+    const tParam = new URLSearchParams(window.location.search).get('table');
+    return tParam && /^\d+$/.test(tParam) ? Number(tParam) : null;
+  });
   const [confirmPrompt, setConfirmPrompt] = useState(null);
   const [bannerToast, setBannerToast] = useState(null);
 
@@ -87,10 +97,13 @@ export default function App() {
     }
   }, [forumSort]);
 
-  const fetchBootstrap = useCallback(async (weekArg) => {
+  const fetchBootstrap = useCallback(async (weekArg, tableIdArg) => {
     try {
-      const q = weekArg ? `?week=${encodeURIComponent(weekArg)}` : '';
-      const res = await fetch(`/api/bootstrap${q}`);
+      const params = new URLSearchParams();
+      if (weekArg) params.set('week', weekArg);
+      if (tableIdArg) params.set('table', String(tableIdArg));
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const res = await fetch(`/api/bootstrap${qs}`);
       const data = await res.json();
       setServerDate(data.serverDate);
       setCurrentMonday(data.currentMonday);
@@ -113,16 +126,38 @@ export default function App() {
         localStorage.setItem('bgclub_user', JSON.stringify(matched));
         return matched;
       });
+      return data;
     } catch (err) {
       console.error('Bootstrap error:', err);
+      return null;
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchBootstrap(selectedWeek || undefined);
+    fetchBootstrap(selectedWeek || undefined, !selectedWeek && pendingScrollTableId ? pendingScrollTableId : undefined);
   }, [selectedWeek, fetchBootstrap]);
+
+  // Smooth scroll & highlight when arriving from a shared WeChat link (?table=<id>)
+  useEffect(() => {
+    if (!pendingScrollTableId || loading || tables.length === 0) return;
+    const found = tables.find(t => t.id === pendingScrollTableId);
+    if (found) {
+      setDayFilter('ALL');
+      setCatFilter('ALL');
+      setTimeout(() => {
+        const el = document.getElementById(`table-card-${found.id}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 180);
+      notify(`已为您定位到《${found.game_name}》，点击空座即可上车！`, 'success');
+      setTimeout(() => setHighlightTableId(null), 8000);
+    }
+    setPendingScrollTableId(null);
+    if (window.location.search.includes('table=')) {
+      window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+    }
+  }, [pendingScrollTableId, loading, tables]);
 
   useEffect(() => {
     fetchForum(forumSort);
@@ -651,12 +686,14 @@ export default function App() {
                     table={table}
                     currentUser={currentUser}
                     isAdmin={Boolean(adminToken)}
+                    isHighlighted={highlightTableId === table.id}
                     members={members}
                     onJoin={t => handleJoin(t, false)}
                     onLeave={handleLeave}
                     onSpecialRole={handleSpecialRole}
                     onProvideGame={handleProvideGame}
                     onCancelTable={handleCancelTable}
+                    onShare={t => setShareModalState({ table: t, justCreated: false })}
                     onAdminAction={handleAdminAction}
                   />
                 ))}
@@ -787,16 +824,30 @@ export default function App() {
             setShowCreateModal(false);
             setCreateInitialGame(null);
           }}
-          onCreated={data => {
+          onCreated={async data => {
             setShowCreateModal(false);
             setCreateInitialGame(null);
-            if (data.weekKey && data.weekKey !== selectedWeek) {
-              setSelectedWeek(data.weekKey);
-            } else {
-              fetchBootstrap(selectedWeek);
+            const targetWeek = data.weekKey || selectedWeek;
+            if (targetWeek && targetWeek !== selectedWeek) {
+              setSelectedWeek(targetWeek);
             }
-            notify('牌桌创建成功，快喊同学们来入座吧！', 'success');
+            const fresh = await fetchBootstrap(targetWeek);
+            const created = fresh?.tables?.find(t => t.id === data.tableId);
+            if (created) {
+              setShareModalState({ table: created, justCreated: true });
+            } else {
+              notify('牌桌创建成功，快喊同学们来入座吧！', 'success');
+            }
           }}
+        />
+      )}
+
+      {shareModalState && (
+        <ShareTableModal
+          table={tables.find(t => t.id === shareModalState.table.id) || shareModalState.table}
+          justCreated={shareModalState.justCreated}
+          notify={notify}
+          onClose={() => setShareModalState(null)}
         />
       )}
 

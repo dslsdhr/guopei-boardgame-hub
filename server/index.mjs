@@ -358,9 +358,15 @@ const server = http.createServer(async (req, res) => {
       const todayStr = formatDateYMD(bjNow);
       const currentMonday = getMondayOfDate(todayStr);
       const requestedWeek = urlObj.searchParams.get('week');
+      const requestedTableId = Number(urlObj.searchParams.get('table') || 0);
+      let tableWeek = '';
+      if (!requestedWeek && requestedTableId > 0) {
+        const tRow = db.prepare('SELECT week_key FROM tables_room WHERE id = ?').get(requestedTableId);
+        if (tRow?.week_key) tableWeek = tRow.week_key;
+      }
       const selectedWeek = requestedWeek && /^\d{4}-\d{2}-\d{2}$/.test(requestedWeek)
         ? getMondayOfDate(requestedWeek)
-        : currentMonday;
+        : (tableWeek || currentMonday);
 
       const members = db.prepare('SELECT id, name, class_name, role, preferred_category, notes FROM members ORDER BY class_name ASC, id ASC').all();
       const games = db.prepare('SELECT * FROM games ORDER BY is_available DESC, COALESCE(seq, 9999) ASC, id ASC').all();
@@ -1495,8 +1501,31 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { ok: true });
     }
 
-    // Serve Vite Built Frontend (SPA)
+    // Serve Vite Built Frontend (SPA) with dynamic OpenGraph meta when ?table=<id> is shared
     if (req.method === 'GET' || req.method === 'HEAD') {
+      const sharedTableId = pathname === '/' ? Number(urlObj.searchParams.get('table') || 0) : 0;
+      if (req.method === 'GET' && sharedTableId > 0) {
+        const indexHtmlPath = path.join(DIST_DIR, 'index.html');
+        const tRow = db.prepare('SELECT * FROM tables_room WHERE id = ?').get(sharedTableId);
+        if (tRow && fs.existsSync(indexHtmlPath)) {
+          const pCnt = db.prepare('SELECT COUNT(*) AS c FROM table_players WHERE table_id = ?').get(sharedTableId).c;
+          const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const hostOrigin = `http://${req.headers.host || '60.205.226.128:8088'}`;
+          const ogTitle = esc(`【桌游组局】${tRow.game_name}（${tRow.play_date.slice(5)} ${tRow.start_hour}:00）`);
+          const ogDesc = esc(`${tRow.tagline ? tRow.tagline + ' ｜ ' : ''}已报 ${pCnt}/${tRow.max_players} 人 · 桌主 ${tRow.creator_name}`);
+          const ogImg = esc(tRow.cover_url?.startsWith('http') ? tRow.cover_url : `${hostOrigin}${tRow.cover_url || '/covers/cat_euro.jpg'}`);
+          const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8')
+            .replace(/<title>[\s\S]*?<\/title>/i, `<title>${ogTitle}</title>`)
+            .replace(
+              '</head>',
+              `  <meta property="og:type" content="website" />\n  <meta property="og:title" content="${ogTitle}" />\n  <meta property="og:description" content="${ogDesc}" />\n  <meta property="og:image" content="${ogImg}" />\n</head>`
+            );
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          res.end(rawHtml);
+          return;
+        }
+      }
+
       const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
       const targetPath = path.resolve(DIST_DIR, rel);
       if (targetPath.startsWith(DIST_DIR) && serveStaticFile(req, res, targetPath)) {

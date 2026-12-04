@@ -13,6 +13,7 @@ import {
   XCircle,
   RotateCcw,
   HandHeart,
+  Share2,
   X
 } from 'lucide-react';
 import { formatPlayDateBadge, shortenClassName } from '../utils/dateUtils';
@@ -70,12 +71,14 @@ export default function TableCard({
   table,
   currentUser,
   isAdmin,
+  isHighlighted,
   members,
   onJoin,
   onLeave,
   onSpecialRole,
   onProvideGame,
   onCancelTable,
+  onShare,
   onAdminAction
 }) {
   const [showExplainPrompt, setShowExplainPrompt] = useState(false);
@@ -134,7 +137,8 @@ export default function TableCard({
 
   return (
     <div
-      className={`relative pt-3.5 flex flex-col ${
+      id={`table-card-${table.id}`}
+      className={`relative pt-3.5 flex flex-col scroll-mt-28 ${
         isLargeTable ? 'md:col-span-2' : 'col-span-1'
       } ${isEnded ? 'opacity-80 hover:opacity-100 transition-opacity' : ''}`}
     >
@@ -161,8 +165,10 @@ export default function TableCard({
 
       {/* Main Hall Table Container */}
       <div
-        className={`flex-1 bg-white rounded-3xl border shadow-xs transition-shadow hover:shadow-md p-3.5 sm:p-4 pt-5 flex flex-col justify-between gap-3 ${
-          isEnded
+        className={`flex-1 bg-white rounded-3xl border shadow-xs transition-all hover:shadow-md p-3.5 sm:p-4 pt-5 flex flex-col justify-between gap-3 ${
+          isHighlighted
+            ? 'border-emerald-500 ring-4 ring-emerald-400/50 shadow-lg'
+            : isEnded
             ? 'border-slate-200 bg-slate-50/75'
             : table.status === 'locked'
             ? 'border-amber-300 ring-1 ring-amber-200/70'
@@ -476,6 +482,17 @@ export default function TableCard({
               <Lock className="w-3.5 h-3.5" />
               麻将已凑齐4人锁定，不可自行退出
             </div>
+          )}
+
+          {!isEnded && onShare && (
+            <button
+              onClick={() => onShare(table)}
+              title="生成招募海报分享到微信群"
+              className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors cursor-pointer min-h-[44px] shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>分享招人</span>
+            </button>
           )}
 
           {table.status === 'open' && !isEnded && isCreator && !isAdmin && (
