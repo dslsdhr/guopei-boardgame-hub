@@ -20,6 +20,7 @@ import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
 import InventoryModal from './components/InventoryModal';
 import ShareTableModal from './components/ShareTableModal';
+import RescheduleModal from './components/RescheduleModal';
 import {
   getWeekDays,
   addDays,
@@ -70,6 +71,7 @@ export default function App() {
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [shareModalState, setShareModalState] = useState(null); // { table, justCreated }
+  const [rescheduleTable, setRescheduleTable] = useState(null);
   const [highlightTableId, setHighlightTableId] = useState(() => {
     const tParam = new URLSearchParams(window.location.search).get('table');
     return tParam && /^\d+$/.test(tParam) ? Number(tParam) : null;
@@ -701,6 +703,7 @@ export default function App() {
                     onSpecialRole={handleSpecialRole}
                     onProvideGame={handleProvideGame}
                     onCancelTable={handleCancelTable}
+                    onReschedule={t => setRescheduleTable(t)}
                     onShare={t => setShareModalState({ table: t, justCreated: false })}
                     onAdminAction={handleAdminAction}
                   />
@@ -861,6 +864,25 @@ export default function App() {
           justCreated={shareModalState.justCreated}
           notify={notify}
           onClose={() => setShareModalState(null)}
+        />
+      )}
+
+      {rescheduleTable && (
+        <RescheduleModal
+          table={tables.find(t => t.id === rescheduleTable.id) || rescheduleTable}
+          currentUser={currentUser}
+          adminToken={adminToken}
+          onClose={() => setRescheduleTable(null)}
+          onSaved={async resData => {
+            setRescheduleTable(null);
+            const targetWeek = resData.weekKey || selectedWeek;
+            if (targetWeek && targetWeek !== selectedWeek) {
+              setSelectedWeek(targetWeek);
+            } else {
+              await fetchBootstrap(selectedWeek);
+            }
+            notify(`约局时间已更新为 ${resData.playDate.slice(5)} ${resData.startTime}`, 'success');
+          }}
         />
       )}
 

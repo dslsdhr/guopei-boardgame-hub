@@ -280,7 +280,7 @@ function getHydratedTablesForWeek(weekKey, bjNow = getBeijingNow()) {
   return hydrated;
 }
 
-function checkGameInventory(playDate, startMin, lockHours, category, gameId, gameSource) {
+function checkGameInventory(playDate, startMin, lockHours, category, gameId, gameSource, excludeTableId = null) {
   const endMin = startMin + lockHours * 60;
   const warnings = [];
 
@@ -300,7 +300,8 @@ function checkGameInventory(playDate, startMin, lockHours, category, gameId, gam
     const sameDayMahjong = db.prepare(`
       SELECT * FROM tables_room
       WHERE play_date = ? AND category = '麻将' AND game_source = '社内提供' AND status != 'closed'
-    `).all(playDate);
+        AND (? IS NULL OR id != ?)
+    `).all(playDate, excludeTableId, excludeTableId);
 
     const lockedRows = sameDayMahjong.filter(t => t.status === 'locked');
     const conflictLocked = findPeakStockConflict(lockedRows, startMin, endMin, clubStock);
@@ -344,7 +345,8 @@ function checkGameInventory(playDate, startMin, lockHours, category, gameId, gam
   const sameDayTables = db.prepare(`
     SELECT * FROM tables_room
     WHERE play_date = ? AND game_id = ? AND game_source = '社内提供' AND status != 'closed'
-  `).all(playDate, gameId);
+      AND (? IS NULL OR id != ?)
+  `).all(playDate, gameId, excludeTableId, excludeTableId);
 
   const conflictRef = findPeakStockConflict(sameDayTables, startMin, endMin, game.stock_count);
   if (conflictRef) {
@@ -1131,6 +1133,107 @@ const server = http.createServer(async (req, res) => {
         .run(member.name, tableId);
       broadcastEvent('tables_updated', { weekKey: table.week_key });
       return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Creator or Admin reschedule table date / start time / duration
+    const rescheduleMatch = pathname.match(/^\/api\/tables\/(\d+)\/reschedule$/);
+    if (req.method === 'POST' && rescheduleMatch) {
+      const tableId = Number(rescheduleMatch[1]);
+      const body = await readJsonBody(req);
+      const table = db.prepare('SELECT * FROM tables_room WHERE id = ?').get(tableId);
+      if (!table) return sendJson(req, res, 404, { error: '牌桌不存在' });
+
+      const isAdmin = verifyAdminReq(req);
+      const memberId = Number(body.memberId || 0);
+      const isCreator = memberId > 0 && table.creator_member_id === memberId;
+
+      if (!isAdmin && !isCreator) {
+        return sendJson(req, res, 403, { error: '仅桌主本人或社长管理可修改本桌约局时间' });
+      }
+      if (!isAdmin && table.status === 'locked') {
+        return sendJson(req, res, 400, { error: '麻将桌已满员锁定，如需改时间请联系社长操作' });
+      }
+      if (!isAdmin && table.status === 'closed') {
+        return sendJson(req, res, 400, { error: '该牌桌已关闭，无法修改时间' });
+      }
+
+      const nextPlayDate = String(body.playDate || table.play_date || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextPlayDate)) {
+        return sendJson(req, res, 400, { error: '请选择有效的组局日期' });
+      }
+
+      const parsedTime = parseAndValidateStartTime(body.startTime, body.startHour);
+      if (!parsedTime.ok) {
+        return sendJson(req, res, 400, { error: parsedTime.error });
+      }
+
+      const nextLockHours = body.lockHours !== undefined
+        ? Math.max(1, Math.min(8, Number(body.lockHours) || table.lock_hours))
+        : table.lock_hours;
+      const { startHour, startMin, startTime } = parsedTime;
+      const endMin = startMin + nextLockHours * 60;
+      const endHour = Math.ceil(endMin / 60);
+      const endTime = formatEndMinLabel(endMin);
+      const nextWeekKey = getMondayOfDate(nextPlayDate);
+      const nextNotes = body.notes !== undefined ? String(body.notes).trim() : table.notes;
+
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const inv = checkGameInventory(
+          nextPlayDate,
+          startMin,
+          nextLockHours,
+          table.category,
+          table.game_id,
+          table.game_source,
+          tableId
+        );
+        if (inv.blocked) {
+          db.exec('ROLLBACK');
+          return sendJson(req, res, 400, { error: inv.reason });
+        }
+
+        if (!isAdmin) {
+          const seatedPlayers = db.prepare('SELECT * FROM table_players WHERE table_id = ?').all(tableId);
+          for (const sp of seatedPlayers) {
+            const { lockedOverlap } = getMemberSameDayConflicts(sp.member_id, nextPlayDate, startMin, endMin, tableId);
+            if (lockedOverlap) {
+              db.exec('ROLLBACK');
+              return sendJson(req, res, 400, {
+                error: `桌内成员【${sp.member_name}】在 ${nextPlayDate} ${getRowStartLabel(lockedOverlap)}-${getRowEndLabel(lockedOverlap)} 已有满员锁定的麻将桌，无法改到该冲突时段！`
+              });
+            }
+          }
+        }
+
+        db.prepare(`
+          UPDATE tables_room
+          SET week_key = ?, play_date = ?, start_hour = ?, end_hour = ?,
+              start_time = ?, end_time = ?, start_min = ?, end_min = ?,
+              lock_hours = ?, notes = ?
+          WHERE id = ?
+        `).run(
+          nextWeekKey, nextPlayDate, startHour, endHour,
+          startTime, endTime, startMin, endMin,
+          nextLockHours, nextNotes, tableId
+        );
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+
+      broadcastEvent('tables_updated', { weekKey: table.week_key });
+      if (nextWeekKey !== table.week_key) {
+        broadcastEvent('tables_updated', { weekKey: nextWeekKey });
+      }
+      return sendJson(req, res, 200, {
+        ok: true,
+        weekKey: nextWeekKey,
+        playDate: nextPlayDate,
+        startTime,
+        endTime
+      });
     }
 
     // Creator cancel own open table
