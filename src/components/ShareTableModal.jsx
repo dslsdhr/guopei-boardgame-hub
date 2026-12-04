@@ -8,7 +8,10 @@ import {
   Link2,
   ExternalLink
 } from 'lucide-react';
-import { formatPlayDateBadge } from '../utils/dateUtils';
+import {
+  formatPlayDateBadge,
+  getTableStartLabel
+} from '../utils/dateUtils';
 
 function copyTextFallback(text) {
   if (navigator.clipboard && window.isSecureContext) {
@@ -62,8 +65,8 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
 
   const cardTitle = useMemo(() => {
     const seatTag = remaining > 0 ? `差${remaining}人` : '已满员';
-    return `【${formatPlayDateBadge(table.play_date)} ${table.start_hour}:00 ${seatTag}】${table.game_name}`;
-  }, [table.play_date, table.start_hour, table.game_name, remaining]);
+    return `【${formatPlayDateBadge(table.play_date)} ${getTableStartLabel(table)} ${seatTag}】${table.game_name}`;
+  }, [table, remaining]);
 
   const cardDesc = useMemo(() => {
     const srcLabel = table.game_source === '自备' && table.source_provider

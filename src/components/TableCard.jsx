@@ -16,7 +16,12 @@ import {
   Share2,
   X
 } from 'lucide-react';
-import { formatPlayDateBadge, shortenClassName } from '../utils/dateUtils';
+import {
+  formatPlayDateBadge,
+  shortenClassName,
+  getTableStartLabel,
+  getTableEndLabel
+} from '../utils/dateUtils';
 
 function SeatSlot({ seatIndex, player, isMe, isOpen, onJoin, onAdminKick, isAdmin }) {
   if (player) {
@@ -184,7 +189,7 @@ export default function TableCard({
               }`}
             >
               <Clock className={`w-3.5 h-3.5 ${isEnded ? 'text-slate-300' : 'text-emerald-400'}`} />
-              {formatPlayDateBadge(table.play_date)} {table.start_hour}:00
+              {formatPlayDateBadge(table.play_date)} {getTableStartLabel(table)}
             </span>
             <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
               {table.category}
@@ -268,7 +273,7 @@ export default function TableCard({
                   </p>
                 )}
                 <p className="text-[11px] text-emerald-200/90 mt-1">
-                  预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
+                  预计占用 {table.lock_hours}h（{getTableStartLabel(table)}-{getTableEndLabel(table)}）· 桌主 {table.creator_name}
                 </p>
                 {table.notes && (
                   <p className="text-xs text-amber-200/95 mt-1 line-clamp-2 bg-black/25 px-2 py-1 rounded-lg">
@@ -331,7 +336,7 @@ export default function TableCard({
                   </p>
                 )}
                 <p className="text-xs text-emerald-200/90 mt-1">
-                  预计占用 {table.lock_hours}h（{table.start_hour}:00-{table.end_hour}:00）· 桌主 {table.creator_name}
+                  预计占用 {table.lock_hours}h（{getTableStartLabel(table)}-{getTableEndLabel(table)}）· 桌主 {table.creator_name}
                 </p>
                 {table.notes && (
                   <p className="text-xs text-amber-200/95 mt-1.5 bg-black/25 px-2.5 py-1 rounded-lg">

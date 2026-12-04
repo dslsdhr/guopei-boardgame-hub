@@ -251,11 +251,31 @@ export function initDatabase() {
   const migrations = [
     "ALTER TABLE games ADD COLUMN tagline TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE games ADD COLUMN contributor_member_id INTEGER",
-    "ALTER TABLE tables_room ADD COLUMN tagline TEXT NOT NULL DEFAULT ''"
+    "ALTER TABLE tables_room ADD COLUMN tagline TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tables_room ADD COLUMN start_time TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tables_room ADD COLUMN end_time TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tables_room ADD COLUMN start_min INTEGER NOT NULL DEFAULT -1",
+    "ALTER TABLE tables_room ADD COLUMN end_min INTEGER NOT NULL DEFAULT -1"
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch {}
   }
+
+  // Backfill minute-level start/end times for existing whole-hour tables
+  try {
+    db.prepare(`
+      UPDATE tables_room
+      SET start_min = start_hour * 60,
+          end_min = end_hour * 60,
+          start_time = printf('%02d:00', start_hour),
+          end_time = CASE
+            WHEN end_hour = 24 THEN '24:00'
+            WHEN end_hour > 24 THEN '次日' || printf('%02d:00', end_hour - 24)
+            ELSE printf('%02d:00', end_hour)
+          END
+      WHERE start_min < 0 OR start_time = ''
+    `).run();
+  } catch {}
 
   // Clean up any non-动物礼仪师 tables that accidentally inherited 动物礼仪师's default tagline
   try {

@@ -20,7 +20,14 @@ import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
 import InventoryModal from './components/InventoryModal';
 import ShareTableModal from './components/ShareTableModal';
-import { getWeekDays, addDays, parseYMD } from './utils/dateUtils';
+import {
+  getWeekDays,
+  addDays,
+  parseYMD,
+  getTableStartMin,
+  getTableEndMin,
+  getTableStartLabel
+} from './utils/dateUtils';
 
 const CATEGORY_FILTERS = [
   { id: 'ALL', label: '全部类别' },
@@ -212,7 +219,8 @@ export default function App() {
     return tables
       .map(t => {
         const [y, m, d] = String(t.play_date || '').split('-').map(Number);
-        const clientTimeEnded = y ? bjNow.getTime() >= new Date(y, m - 1, d, Number(t.end_hour) || 24, 0, 0).getTime() : false;
+        const endMin = getTableEndMin(t);
+        const clientTimeEnded = y ? bjNow.getTime() >= new Date(y, m - 1, d, 0, endMin, 0).getTime() : false;
         const timeEnded = Boolean(t.time_ended) || clientTimeEnded;
         const isEnded = Boolean(t.is_ended) || timeEnded || t.status === 'closed';
         return { ...t, time_ended: timeEnded, is_ended: isEnded };
@@ -220,7 +228,7 @@ export default function App() {
       .sort((a, b) => {
         if (a.is_ended !== b.is_ended) return a.is_ended ? 1 : -1;
         if (a.play_date !== b.play_date) return a.play_date.localeCompare(b.play_date);
-        if (a.start_hour !== b.start_hour) return a.start_hour - b.start_hour;
+        if (getTableStartMin(a) !== getTableStartMin(b)) return getTableStartMin(a) - getTableStartMin(b);
         return a.id - b.id;
       });
   }, [tables]);
@@ -387,7 +395,7 @@ export default function App() {
     if (!ensureLoggedIn()) return;
     setConfirmPrompt({
       title: '解散牌桌确认',
-      message: `确定解散您创建的《${table.game_name}》（${table.start_hour}:00）吗？`,
+      message: `确定解散您创建的《${table.game_name}》（${getTableStartLabel(table)}）吗？`,
       onConfirm: async () => {
         setConfirmPrompt(null);
         const res = await fetch(`/api/tables/${table.id}/cancel`, {

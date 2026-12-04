@@ -135,10 +135,101 @@ function getEffectiveMahjongLockHours() {
   return Math.max(1, Number(getSetting('mahjong_lock_hours', '2')));
 }
 
+function getRowStartMin(t) {
+  return typeof t.start_min === 'number' && t.start_min >= 0 ? t.start_min : Number(t.start_hour || 0) * 60;
+}
+
+function getRowEndMin(t) {
+  return typeof t.end_min === 'number' && t.end_min > 0 ? t.end_min : Number(t.end_hour || 24) * 60;
+}
+
+function getRowStartLabel(t) {
+  return t.start_time || `${String(t.start_hour).padStart(2, '0')}:00`;
+}
+
+function getRowEndLabel(t) {
+  if (t.end_time) return t.end_time;
+  const eh = Number(t.end_hour || 0);
+  if (eh === 24) return '24:00';
+  if (eh > 24) return `次日${String(eh - 24).padStart(2, '0')}:00`;
+  return `${String(eh).padStart(2, '0')}:00`;
+}
+
+function formatEndMinLabel(endMin) {
+  if (endMin === 1440) return '24:00';
+  if (endMin > 1440) {
+    const rem = endMin - 1440;
+    return `次日${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
+  }
+  return `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
+}
+
+function parseAndValidateStartTime(rawStartTime, rawStartHour) {
+  if (rawStartTime !== undefined && rawStartTime !== null && String(rawStartTime).trim() !== '') {
+    const cleaned = String(rawStartTime).trim().replace(/：/g, ':');
+    const match = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) {
+      return {
+        ok: false,
+        error: '时间格式不正确，请按 24 小时制 HH:mm 格式填写（例如 09:30 或 14:00）'
+      };
+    }
+    const h = Number(match[1]);
+    const m = Number(match[2]);
+    if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+      return {
+        ok: false,
+        error: '无效的时间数值：小时需为 00-23，分钟需为 00-59（例如 10:30 或 14:00）'
+      };
+    }
+    if (h < 6) {
+      return {
+        ok: false,
+        error: '开局时间请选择 06:00 - 23:59 之间（若为下午场请使用 24 小时制，例如 14:00）'
+      };
+    }
+    const startMin = h * 60 + m;
+    return {
+      ok: true,
+      startHour: h,
+      startMinute: m,
+      startMin,
+      startTime: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    };
+  }
+
+  const sh = Number(rawStartHour);
+  if (!Number.isInteger(sh) || sh < 6 || sh > 23) {
+    return { ok: false, error: '请选择或输入有效的开始时间（06:00 - 23:59）' };
+  }
+  return {
+    ok: true,
+    startHour: sh,
+    startMinute: 0,
+    startMin: sh * 60,
+    startTime: `${String(sh).padStart(2, '0')}:00`
+  };
+}
+
+function findPeakStockConflict(rows, startMin, endMin, stockLimit) {
+  const points = [
+    startMin,
+    ...rows.map(getRowStartMin).filter(p => p > startMin && p < endMin)
+  ];
+  for (const p of points) {
+    const overlapping = rows.filter(t => getRowStartMin(t) <= p && p < getRowEndMin(t));
+    if (overlapping.length >= stockLimit) {
+      return overlapping[0];
+    }
+  }
+  return null;
+}
+
 function isTableTimeEnded(table, bjNow = getBeijingNow()) {
   const [y, m, d] = String(table.play_date || '').split('-').map(Number);
   if (!y || !m || !d) return false;
-  const endMs = new Date(y, m - 1, d, Number(table.end_hour) || 24, 0, 0).getTime();
+  const endMin = getRowEndMin(table);
+  const endMs = new Date(y, m - 1, d, 0, endMin, 0).getTime();
   return bjNow.getTime() >= endMs;
 }
 
@@ -168,25 +259,29 @@ function getHydratedTablesForWeek(weekKey, bjNow = getBeijingNow()) {
     const isEnded = timeEnded || t.status === 'closed';
     return {
       ...t,
+      start_min: getRowStartMin(t),
+      end_min: getRowEndMin(t),
+      start_time: getRowStartLabel(t),
+      end_time: getRowEndLabel(t),
       time_ended: timeEnded,
       is_ended: isEnded,
       players: map.get(t.id) || []
     };
   });
 
-  // Sort active/upcoming tables first (chronological), and push ended/closed tables to the very bottom
+  // Sort active/upcoming tables first (chronological by minute), and push ended/closed tables to the very bottom
   hydrated.sort((a, b) => {
     if (a.is_ended !== b.is_ended) return a.is_ended ? 1 : -1;
     if (a.play_date !== b.play_date) return a.play_date.localeCompare(b.play_date);
-    if (a.start_hour !== b.start_hour) return a.start_hour - b.start_hour;
+    if (a.start_min !== b.start_min) return a.start_min - b.start_min;
     return a.id - b.id;
   });
 
   return hydrated;
 }
 
-function checkGameInventory(playDate, startHour, lockHours, category, gameId, gameSource) {
-  const endHour = startHour + lockHours;
+function checkGameInventory(playDate, startMin, lockHours, category, gameId, gameSource) {
+  const endMin = startMin + lockHours * 60;
   const warnings = [];
 
   if (gameSource === '待定') {
@@ -207,26 +302,27 @@ function checkGameInventory(playDate, startHour, lockHours, category, gameId, ga
       WHERE play_date = ? AND category = '麻将' AND game_source = '社内提供' AND status != 'closed'
     `).all(playDate);
 
-    // Check overlapping LOCKED mahjong tables per hour slot
-    for (let h = startHour; h < endHour; h++) {
-      const lockedOverlapping = sameDayMahjong.filter(t => t.status === 'locked' && t.start_hour <= h && h < t.end_hour);
-      if (lockedOverlapping.length >= clubStock) {
-        const ref = lockedOverlapping[0];
-        return {
-          blocked: true,
-          reason: `社内麻将牌在 ${ref.start_hour}:00-${ref.end_hour}:00 已被满员桌抢先锁定，库存不足无法选择社内提供！`
-        };
-      }
+    const lockedRows = sameDayMahjong.filter(t => t.status === 'locked');
+    const conflictLocked = findPeakStockConflict(lockedRows, startMin, endMin, clubStock);
+    if (conflictLocked) {
+      return {
+        blocked: true,
+        reason: `社内麻将牌在 ${getRowStartLabel(conflictLocked)}-${getRowEndLabel(conflictLocked)} 已被满员桌抢先锁定，库存不足无法选择社内提供！`
+      };
     }
 
-    const openOverlapping = sameDayMahjong.filter(t => t.status === 'open' && t.start_hour < endHour && startHour < t.end_hour);
+    const openOverlapping = sameDayMahjong.filter(
+      t => t.status === 'open' && getRowStartMin(t) < endMin && startMin < getRowEndMin(t)
+    );
     if (openOverlapping.length > 0) {
       warnings.push(`🀄 注意：同时间段已有 ${openOverlapping.length} 桌社内麻将正在招募（社内共 ${clubStock} 副牌），第一个报满 4 人的桌将锁定使用，其余竞争桌将自动关闭！`);
     }
 
-    const nonOverlapping = sameDayMahjong.filter(t => !(t.start_hour < endHour && startHour < t.end_hour));
+    const nonOverlapping = sameDayMahjong.filter(
+      t => !(getRowStartMin(t) < endMin && startMin < getRowEndMin(t))
+    );
     if (nonOverlapping.length > 0) {
-      const desc = nonOverlapping.map(t => `${t.start_hour}:00(${t.mahjong_rule || '麻将'})`).join('、');
+      const desc = nonOverlapping.map(t => `${getRowStartLabel(t)}(${t.mahjong_rule || '麻将'})`).join('、');
       warnings.push(`⏰ 提醒：当天 ${desc} 已有社内麻将桌预约，前一桌可能未按时结束，请注意衔接！`);
     }
 
@@ -250,26 +346,23 @@ function checkGameInventory(playDate, startHour, lockHours, category, gameId, ga
     WHERE play_date = ? AND game_id = ? AND game_source = '社内提供' AND status != 'closed'
   `).all(playDate, gameId);
 
-  for (let h = startHour; h < endHour; h++) {
-    const overlapping = sameDayTables.filter(t => t.start_hour <= h && h < t.end_hour);
-    if (overlapping.length >= game.stock_count) {
-      const ref = overlapping[0];
-      return {
-        blocked: true,
-        reason: `库存不足：《${game.name}》当天 ${ref.start_hour}:00 已被借用（按时长上限锁定至 ${ref.end_hour}:00），该时段无法重复借用！`
-      };
-    }
+  const conflictRef = findPeakStockConflict(sameDayTables, startMin, endMin, game.stock_count);
+  if (conflictRef) {
+    return {
+      blocked: true,
+      reason: `库存不足：《${game.name}》当天 ${getRowStartLabel(conflictRef)} 已被借用（按时长上限锁定至 ${getRowEndLabel(conflictRef)}），该时段无法重复借用！`
+    };
   }
 
   if (sameDayTables.length > 0) {
-    const desc = sameDayTables.map(t => `${t.start_hour}:00-${t.end_hour}:00`).join('、');
+    const desc = sameDayTables.map(t => `${getRowStartLabel(t)}-${getRowEndLabel(t)}`).join('、');
     warnings.push(`⏰ 提醒：《${game.name}》当天其他时段（${desc}）已有预约，前一桌若超时可能尚未结束，请注意现场衔接！`);
   }
 
   return { blocked: false, warnings };
 }
 
-function getMemberSameDayConflicts(memberId, playDate, startHour, endHour, excludeTableId = null) {
+function getMemberSameDayConflicts(memberId, playDate, startMin, endMin, excludeTableId = null) {
   const rows = db.prepare(`
     SELECT DISTINCT tr.*
     FROM tables_room tr
@@ -278,10 +371,12 @@ function getMemberSameDayConflicts(memberId, playDate, startHour, endHour, exclu
       AND tr.status != 'closed'
       AND (? IS NULL OR tr.id != ?)
       AND (tp.member_id = ? OR tr.special_role_member_id = ?)
-    ORDER BY tr.start_hour ASC
+    ORDER BY tr.start_hour ASC, tr.id ASC
   `).all(playDate, excludeTableId, excludeTableId, memberId, memberId);
 
-  const lockedOverlap = rows.find(t => t.status === 'locked' && t.start_hour < endHour && startHour < t.end_hour);
+  const lockedOverlap = rows.find(
+    t => t.status === 'locked' && getRowStartMin(t) < endMin && startMin < getRowEndMin(t)
+  );
   return { sameDayTables: rows, lockedOverlap };
 }
 
@@ -545,13 +640,20 @@ const server = http.createServer(async (req, res) => {
       const {
         creatorMemberId,
         playDate,
-        startHour,
+        startTime: rawStartTime,
+        startHour: rawStartHour,
         category,
         gameId,
         gameSource,
         creatorJoinsSeat,
         creatorClaimsSpecial
       } = body;
+
+      const parsedTime = parseAndValidateStartTime(rawStartTime, rawStartHour);
+      if (!parsedTime.ok) {
+        return sendJson(req, res, 200, { blocked: true, reason: parsedTime.error, warnings: [] });
+      }
+      const { startMin } = parsedTime;
 
       let lockHours = 2;
       if (category === '麻将') {
@@ -563,7 +665,8 @@ const server = http.createServer(async (req, res) => {
         lockHours = Math.max(1, Math.min(8, Number(body.lockHours) || 2));
       }
 
-      const inv = checkGameInventory(playDate, Number(startHour), lockHours, category, gameId ? Number(gameId) : null, gameSource);
+      const endMin = startMin + lockHours * 60;
+      const inv = checkGameInventory(playDate, startMin, lockHours, category, gameId ? Number(gameId) : null, gameSource);
       if (inv.blocked) {
         return sendJson(req, res, 200, { blocked: true, reason: inv.reason, warnings: [] });
       }
@@ -573,18 +676,18 @@ const server = http.createServer(async (req, res) => {
         const { sameDayTables, lockedOverlap } = getMemberSameDayConflicts(
           Number(creatorMemberId),
           playDate,
-          Number(startHour),
-          Number(startHour) + lockHours
+          startMin,
+          endMin
         );
         if (lockedOverlap) {
           return sendJson(req, res, 200, {
             blocked: true,
-            reason: `您在当天 ${lockedOverlap.start_hour}:00-${lockedOverlap.end_hour}:00 已有满员锁定的麻将桌，无法在同一时段参与新桌！`,
+            reason: `您在当天 ${getRowStartLabel(lockedOverlap)}-${getRowEndLabel(lockedOverlap)} 已有满员锁定的麻将桌，无法在同一时段参与新桌！`,
             warnings: []
           });
         }
         if (sameDayTables.length > 0) {
-          const joinedDesc = sameDayTables.map(t => `${t.start_hour}:00《${t.game_name}》`).join('、');
+          const joinedDesc = sameDayTables.map(t => `${getRowStartLabel(t)}《${t.game_name}》`).join('、');
           warnings.push(`📋 您当天已经报名了 ${joinedDesc}，请注意合理安排时间！`);
         }
       }
@@ -602,10 +705,11 @@ const server = http.createServer(async (req, res) => {
       const playDate = String(body.playDate || '').trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(playDate)) return sendJson(req, res, 400, { error: '请选择有效的组局日期' });
 
-      const startHour = Number(body.startHour);
-      if (!Number.isInteger(startHour) || startHour < 8 || startHour > 23) {
-        return sendJson(req, res, 400, { error: '请选择有效的开始时间' });
+      const parsedTime = parseAndValidateStartTime(body.startTime, body.startHour);
+      if (!parsedTime.ok) {
+        return sendJson(req, res, 400, { error: parsedTime.error });
       }
+      const { startHour, startMin, startTime } = parsedTime;
 
       const category = String(body.category || '').trim();
       const gameSource = String(body.gameSource || '').trim();
@@ -676,7 +780,9 @@ const server = http.createServer(async (req, res) => {
         tagline = '';
       }
 
-      const endHour = startHour + lockHours;
+      const endMin = startMin + lockHours * 60;
+      const endHour = Math.ceil(endMin / 60);
+      const endTime = formatEndMinLabel(endMin);
       const creatorMode = String(body.creatorMode || 'player');
       // creatorMode:
       // - 'player': creator takes a player seat, special role left open
@@ -688,18 +794,18 @@ const server = http.createServer(async (req, res) => {
 
       db.exec('BEGIN IMMEDIATE');
       try {
-        const inv = checkGameInventory(playDate, startHour, lockHours, category, gameId, gameSource);
+        const inv = checkGameInventory(playDate, startMin, lockHours, category, gameId, gameSource);
         if (inv.blocked) {
           db.exec('ROLLBACK');
           return sendJson(req, res, 400, { error: inv.reason });
         }
 
         if (creatorJoinsSeat || creatorClaimsSpecial) {
-          const { lockedOverlap } = getMemberSameDayConflicts(creatorId, playDate, startHour, endHour);
+          const { lockedOverlap } = getMemberSameDayConflicts(creatorId, playDate, startMin, endMin);
           if (lockedOverlap) {
             db.exec('ROLLBACK');
             return sendJson(req, res, 400, {
-              error: `您在当天 ${lockedOverlap.start_hour}:00-${lockedOverlap.end_hour}:00 已有满员锁定的麻将桌，无法分身参加同时间其他桌！`
+              error: `您在当天 ${getRowStartLabel(lockedOverlap)}-${getRowEndLabel(lockedOverlap)} 已有满员锁定的麻将桌，无法分身参加同时间其他桌！`
             });
           }
         }
@@ -715,14 +821,14 @@ const server = http.createServer(async (req, res) => {
 
         const info = db.prepare(`
           INSERT INTO tables_room (
-            week_key, play_date, start_hour, end_hour, lock_hours,
+            week_key, play_date, start_hour, end_hour, start_time, end_time, start_min, end_min, lock_hours,
             category, game_id, game_name, cover_url, tagline, game_source, source_provider,
             min_players, max_players, mahjong_rule, poker_variant,
             special_role_title, special_role_member_id, special_role_name, special_role_class, special_role_seated,
             notes, creator_member_id, creator_name, creator_class, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
         `).run(
-          weekKey, playDate, startHour, endHour, lockHours,
+          weekKey, playDate, startHour, endHour, startTime, endTime, startMin, endMin, lockHours,
           category, gameId, gameName, coverUrl || getDefaultCoverByCategory(category), tagline, gameSource, sourceProvider,
           minPlayers, maxPlayers, mahjongRule, pokerVariant,
           specialRoleTitle, specialMemberId, specialName, specialClass, specialSeated,
@@ -783,24 +889,26 @@ const server = http.createServer(async (req, res) => {
           return sendJson(req, res, 400, { error: '该桌座位已满' });
         }
 
+        const tStartMin = getRowStartMin(table);
+        const tEndMin = getRowEndMin(table);
         const { sameDayTables, lockedOverlap } = getMemberSameDayConflicts(
           memberId,
           table.play_date,
-          table.start_hour,
-          table.end_hour,
+          tStartMin,
+          tEndMin,
           tableId
         );
 
         if (lockedOverlap) {
           db.exec('ROLLBACK');
           return sendJson(req, res, 400, {
-            error: `您在当天 ${lockedOverlap.start_hour}:00-${lockedOverlap.end_hour}:00 已有满员锁定的麻将桌，无法再报名同时间段其他牌桌！`
+            error: `您在当天 ${getRowStartLabel(lockedOverlap)}-${getRowEndLabel(lockedOverlap)} 已有满员锁定的麻将桌，无法再报名同时间段其他牌桌！`
           });
         }
 
         if (sameDayTables.length > 0 && !forceConfirm) {
           db.exec('ROLLBACK');
-          const listStr = sameDayTables.map(t => `${t.start_hour}:00《${t.game_name}》`).join('、');
+          const listStr = sameDayTables.map(t => `${getRowStartLabel(t)}《${t.game_name}》`).join('、');
           return sendJson(req, res, 200, {
             needConfirm: true,
             warning: `您当天已报名 ${listStr}，确定同时报名本桌吗？请注意合理安排时间！`
@@ -830,11 +938,13 @@ const server = http.createServer(async (req, res) => {
           const allFourIds = [...currentPlayers.map(p => p.member_id), member.id];
 
           // 1. Auto-exit all 4 players from overlapping OPEN tables on the same day
-          const overlappingOpenTables = db.prepare(`
+          const sameDayOpenTables = db.prepare(`
             SELECT * FROM tables_room
             WHERE play_date = ? AND id != ? AND status = 'open'
-              AND start_hour < ? AND ? < end_hour
-          `).all(table.play_date, tableId, table.end_hour, table.start_hour);
+          `).all(table.play_date, tableId);
+          const overlappingOpenTables = sameDayOpenTables.filter(
+            ot => getRowStartMin(ot) < tEndMin && tStartMin < getRowEndMin(ot)
+          );
 
           for (const ot of overlappingOpenTables) {
             for (const pid of allFourIds) {
@@ -850,7 +960,7 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
-          // 2. If club Mahjong tiles used, close competing open club Mahjong tables whose hours now exceed stock
+          // 2. If club Mahjong tiles used, close competing open club Mahjong tables whose time slots now exceed stock
           if (table.game_source === '社内提供') {
             const clubStock = getEffectiveMahjongStock();
             const openClubMahjong = db.prepare(`
@@ -864,14 +974,9 @@ const server = http.createServer(async (req, res) => {
             `).all(table.play_date);
 
             for (const cand of openClubMahjong) {
-              let exhausted = false;
-              for (let h = cand.start_hour; h < cand.end_hour; h++) {
-                const lockedAtH = lockedClubMahjong.filter(lt => lt.start_hour <= h && h < lt.end_hour).length;
-                if (lockedAtH >= clubStock) {
-                  exhausted = true;
-                  break;
-                }
-              }
+              const exhausted = Boolean(
+                findPeakStockConflict(lockedClubMahjong, getRowStartMin(cand), getRowEndMin(cand), clubStock)
+              );
               if (exhausted) {
                 db.prepare(`
                   UPDATE tables_room
@@ -969,15 +1074,15 @@ const server = http.createServer(async (req, res) => {
       const { sameDayTables, lockedOverlap } = getMemberSameDayConflicts(
         memberId,
         table.play_date,
-        table.start_hour,
-        table.end_hour,
+        getRowStartMin(table),
+        getRowEndMin(table),
         tableId
       );
       if (lockedOverlap) {
-        return sendJson(req, res, 400, { error: `您在当天 ${lockedOverlap.start_hour}:00-${lockedOverlap.end_hour}:00 已有锁定的麻将桌！` });
+        return sendJson(req, res, 400, { error: `您在当天 ${getRowStartLabel(lockedOverlap)}-${getRowEndLabel(lockedOverlap)} 已有锁定的麻将桌！` });
       }
       if (!alreadySeated && sameDayTables.length > 0 && !forceConfirm) {
-        const listStr = sameDayTables.map(t => `${t.start_hour}:00《${t.game_name}》`).join('、');
+        const listStr = sameDayTables.map(t => `${getRowStartLabel(t)}《${t.game_name}》`).join('、');
         return sendJson(req, res, 200, {
           needConfirm: true,
           warning: `您当天已报名 ${listStr}，确定担任本桌【${table.special_role_title}】吗？请注意安排时间！`
@@ -1541,7 +1646,7 @@ const server = http.createServer(async (req, res) => {
           const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const hostOrigin = `http://${req.headers.host || '60.205.226.128:8088'}`;
           const rem = Math.max(0, tRow.max_players - pCnt);
-          const ogTitle = esc(`【${tRow.play_date.slice(5)} ${tRow.start_hour}:00 ${rem > 0 ? `差${rem}人` : '已满'}】${tRow.game_name}`);
+          const ogTitle = esc(`【${tRow.play_date.slice(5)} ${getRowStartLabel(tRow)} ${rem > 0 ? `差${rem}人` : '已满'}】${tRow.game_name}`);
           const ogDesc = esc(`${tRow.tagline ? tRow.tagline + ' ｜ ' : ''}${tRow.game_source} · 已报 ${pCnt}/${tRow.max_players} 人 · 桌主 ${tRow.creator_name}`);
           const ogImg = esc(tRow.cover_url?.startsWith('http') ? tRow.cover_url : `${hostOrigin}${tRow.cover_url || '/covers/cat_euro.jpg'}`);
           const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8')

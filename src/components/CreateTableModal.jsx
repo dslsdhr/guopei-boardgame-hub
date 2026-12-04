@@ -11,7 +11,15 @@ import {
   Crown,
   Loader2
 } from 'lucide-react';
-import { getWeekDays } from '../utils/dateUtils';
+import {
+  getWeekDays,
+  parseCustomTimeString,
+  formatEndMinutes,
+  getTableStartMin,
+  getTableEndMin,
+  getTableStartLabel,
+  getTableEndLabel
+} from '../utils/dateUtils';
 
 const CATEGORIES = [
   { id: '德美毛', label: '德美毛', special: '讲规人' },
@@ -25,6 +33,7 @@ const CATEGORIES = [
 ];
 
 const HOURS = [16, 17, 18, 19, 20];
+const DAYTIME_QUICK_SLOTS = ['09:00', '09:30', '10:00', '13:00', '13:30', '14:00', '15:00', '21:00'];
 
 const MAHJONG_RULES = ['立直麻将', '国标麻将', '四川麻将', '其他'];
 
@@ -63,6 +72,8 @@ export default function CreateTableModal({
   const [category, setCategory] = useState(initialGame?.category || '德美毛');
   const [playDate, setPlayDate] = useState(defaultDay);
   const [startHour, setStartHour] = useState(18);
+  const [useCustomTime, setUseCustomTime] = useState(false);
+  const [customTimeText, setCustomTimeText] = useState('14:00');
   const [gameSource, setGameSource] = useState(defaultClubGame ? '社内提供' : '自备');
   const [selectedGameId, setSelectedGameId] = useState(defaultClubGame?.id || null);
   const [customGameName, setCustomGameName] = useState('');
@@ -166,29 +177,47 @@ export default function CreateTableModal({
     }
   };
 
-  // Compute stock availability map for club games on playDate + startHour
+  const resolvedTimeState = useMemo(() => {
+    if (!useCustomTime) {
+      return {
+        ok: true,
+        startHour,
+        startMin: startHour * 60,
+        startTime: `${String(startHour).padStart(2, '0')}:00`,
+        error: ''
+      };
+    }
+    return parseCustomTimeString(customTimeText);
+  }, [useCustomTime, startHour, customTimeText]);
+
+  // Compute stock availability map for club games on playDate + resolved startMin
   const gameAvailabilityMap = useMemo(() => {
     const map = {};
+    const curStartMin = resolvedTimeState.ok ? resolvedTimeState.startMin : 18 * 60;
     for (const g of categoryClubGames) {
-      const endH = startHour + g.lock_hours;
+      const curEndMin = curStartMin + g.lock_hours * 60;
       const sameDay = existingTables.filter(
         t => t.play_date === playDate && t.game_id === g.id && t.game_source === '社内提供' && t.status !== 'closed'
       );
       let blockedReason = '';
-      for (let h = startHour; h < endH; h++) {
-        const overlap = sameDay.filter(t => t.start_hour <= h && h < t.end_hour);
+      const checkPoints = [
+        curStartMin,
+        ...sameDay.map(getTableStartMin).filter(p => p > curStartMin && p < curEndMin)
+      ];
+      for (const p of checkPoints) {
+        const overlap = sameDay.filter(t => getTableStartMin(t) <= p && p < getTableEndMin(t));
         if (overlap.length >= g.stock_count) {
-          blockedReason = `${overlap[0].start_hour}:00-${overlap[0].end_hour}:00 已被借用`;
+          blockedReason = `${getTableStartLabel(overlap[0])}-${getTableEndLabel(overlap[0])} 已被借用`;
           break;
         }
       }
       const sameDayHint = !blockedReason && sameDay.length > 0
-        ? `当天 ${sameDay.map(t => `${t.start_hour}:00`).join('/')} 已有局`
+        ? `当天 ${sameDay.map(t => getTableStartLabel(t)).join('/')} 已有局`
         : '';
       map[g.id] = { blockedReason, sameDayHint };
     }
     return map;
-  }, [categoryClubGames, existingTables, playDate, startHour]);
+  }, [categoryClubGames, existingTables, playDate, resolvedTimeState]);
 
   const handleSourceSwitch = src => {
     setGameSource(src);
@@ -303,7 +332,8 @@ export default function CreateTableModal({
     return {
       creatorMemberId: currentUser.id,
       playDate,
-      startHour,
+      startHour: resolvedTimeState.ok ? resolvedTimeState.startHour : startHour,
+      startTime: resolvedTimeState.ok ? resolvedTimeState.startTime : customTimeText.trim(),
       category,
       gameSource,
       gameId: gameSource === '社内提供' ? selectedGameId : null,
@@ -325,6 +355,10 @@ export default function CreateTableModal({
 
   const handleSubmit = async (skipPrecheck = false) => {
     setErrorMsg('');
+    if (!resolvedTimeState.ok) {
+      setErrorMsg(resolvedTimeState.error);
+      return;
+    }
     const payload = buildPayload();
 
     if (category === '麻将' && !payload.mahjongRule) {
@@ -464,23 +498,102 @@ export default function CreateTableModal({
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-2">开始时间段</label>
-              <div className="grid grid-cols-5 gap-2">
-                {HOURS.map(h => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setStartHour(h)}
-                    className={`py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                      startHour === h
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    {h}:00
-                  </button>
-                ))}
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {HOURS.map(h => {
+                  const active = !useCustomTime && startHour === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => {
+                        setUseCustomTime(false);
+                        setStartHour(h);
+                        setErrorMsg('');
+                      }}
+                      className={`py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      {h}:00
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseCustomTime(true);
+                    setErrorMsg('');
+                  }}
+                  className={`py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                    useCustomTime
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  自定义
+                </button>
               </div>
+
+              {useCustomTime && (
+                <div className="mt-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-semibold text-slate-500">周末/白天快捷点选：</span>
+                    {DAYTIME_QUICK_SLOTS.map(slot => (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => {
+                          setCustomTimeText(slot);
+                          setErrorMsg('');
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                          customTimeText.trim() === slot
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="text"
+                      maxLength={5}
+                      value={customTimeText}
+                      onChange={e => setCustomTimeText(e.target.value)}
+                      onBlur={() => {
+                        if (resolvedTimeState.ok) {
+                          setCustomTimeText(resolvedTimeState.startTime);
+                        }
+                      }}
+                      placeholder="按 24 小时制填写 HH:mm，如 09:30 或 14:00"
+                      className={`sm:w-56 px-3.5 py-2 bg-white border rounded-xl text-sm font-bold tracking-wide focus:outline-none focus:ring-2 ${
+                        resolvedTimeState.ok
+                          ? 'border-emerald-400 focus:ring-emerald-500 text-slate-900'
+                          : 'border-rose-400 focus:ring-rose-500 text-rose-700'
+                      }`}
+                    />
+                    {resolvedTimeState.ok ? (
+                      <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        格式有效：{resolvedTimeState.startTime} 开局（预计至 {formatEndMinutes(resolvedTimeState.startMin + lockHours * 60)}）
+                      </span>
+                    ) : (
+                      <span className="text-xs font-bold text-rose-600 flex items-center gap-1">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        {resolvedTimeState.error}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
