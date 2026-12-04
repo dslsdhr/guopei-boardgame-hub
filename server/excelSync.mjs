@@ -4,7 +4,7 @@ import { resolveLocalCover, getDefaultCoverByCategory } from './coverSearch.mjs'
 export function normalizeCategory(rawCat = '', gameName = '') {
   const s = `${rawCat} ${gameName}`;
   if (rawCat.includes('麻将')) return '麻将';
-  if (rawCat.includes('扑克') || gameName.includes('掼蛋') || gameName.includes('斗地主')) return '扑克';
+  if (rawCat.includes('扑克') || gameName.includes('扑克') || gameName.includes('掼蛋') || gameName.includes('斗地主')) return '扑克';
   if (rawCat.includes('跑团') || gameName.includes('骰子')) return '跑团';
   if (rawCat.includes('剧本')) return '剧本杀';
   if (gameName.includes('血染钟楼')) return '血染钟楼';

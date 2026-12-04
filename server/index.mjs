@@ -280,6 +280,31 @@ function getHydratedTablesForWeek(weekKey, bjNow = getBeijingNow()) {
   return hydrated;
 }
 
+function resolveClubPokerGame(playDate, startMin, rawGameId, variantLabel = '') {
+  if (rawGameId) {
+    return db.prepare("SELECT * FROM games WHERE id = ? AND category = '扑克'").get(Number(rawGameId)) || null;
+  }
+  const clubPokers = db.prepare("SELECT * FROM games WHERE category = '扑克' AND is_available = 1 AND stock_count > 0").all();
+  if (clubPokers.length === 0) return null;
+  const preferGuandan = String(variantLabel).includes('掼蛋');
+  clubPokers.sort((a, b) => {
+    const aGd = a.name.includes('掼蛋') ? 1 : 0;
+    const bGd = b.name.includes('掼蛋') ? 1 : 0;
+    return preferGuandan ? bGd - aGd : aGd - bGd;
+  });
+  for (const g of clubPokers) {
+    const endMin = startMin + g.lock_hours * 60;
+    const sameDay = db.prepare(`
+      SELECT * FROM tables_room
+      WHERE play_date = ? AND game_id = ? AND game_source = '社内提供' AND status != 'closed'
+    `).all(playDate, g.id);
+    if (!findPeakStockConflict(sameDay, startMin, endMin, g.stock_count)) {
+      return g;
+    }
+  }
+  return clubPokers[0];
+}
+
 function checkGameInventory(playDate, startMin, lockHours, category, gameId, gameSource, excludeTableId = null) {
   const endMin = startMin + lockHours * 60;
   const warnings = [];
@@ -657,18 +682,30 @@ const server = http.createServer(async (req, res) => {
       }
       const { startMin } = parsedTime;
 
+      let resolvedGameId = gameId ? Number(gameId) : null;
       let lockHours = 2;
       if (category === '麻将') {
         lockHours = getEffectiveMahjongLockHours();
-      } else if (gameSource === '社内提供' && gameId) {
-        const g = db.prepare('SELECT lock_hours FROM games WHERE id = ?').get(gameId);
+      } else if (category === '扑克' && gameSource === '社内提供') {
+        const pg = resolveClubPokerGame(playDate, startMin, resolvedGameId, body.pokerVariant || body.gameName || '');
+        if (!pg) {
+          return sendJson(req, res, 200, {
+            blocked: true,
+            reason: '社内扑克当前暂未入库（可在社长后台开启入库，或改选【自备/待定】）',
+            warnings: []
+          });
+        }
+        resolvedGameId = pg.id;
+        lockHours = pg.lock_hours;
+      } else if (gameSource === '社内提供' && resolvedGameId) {
+        const g = db.prepare('SELECT lock_hours FROM games WHERE id = ?').get(resolvedGameId);
         if (g) lockHours = g.lock_hours;
       } else if (body.lockHours) {
         lockHours = Math.max(1, Math.min(8, Number(body.lockHours) || 2));
       }
 
       const endMin = startMin + lockHours * 60;
-      const inv = checkGameInventory(playDate, startMin, lockHours, category, gameId ? Number(gameId) : null, gameSource);
+      const inv = checkGameInventory(playDate, startMin, lockHours, category, resolvedGameId, gameSource);
       if (inv.blocked) {
         return sendJson(req, res, 200, { blocked: true, reason: inv.reason, warnings: [] });
       }
@@ -741,17 +778,14 @@ const server = http.createServer(async (req, res) => {
         if (!pokerVariant && !gameName) return sendJson(req, res, 400, { error: '请选择或输入扑克具体玩法（如掼蛋、斗地主等）' });
         const variantLabel = pokerVariant || gameName;
         if (gameSource === '社内提供') {
-          if (!gameId) {
-            const clubPoker = db.prepare("SELECT * FROM games WHERE category = '扑克' AND is_available = 1 LIMIT 1").get();
-            if (!clubPoker) {
-              return sendJson(req, res, 400, { error: '社内扑克当前暂未入库（可在社长后台开启入库，或改选【自备/待定】）' });
-            }
-            gameId = clubPoker.id;
-            lockHours = clubPoker.lock_hours;
-          } else {
-            const g = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId);
-            if (g) lockHours = g.lock_hours;
+          const clubPoker = resolveClubPokerGame(playDate, startMin, gameId, variantLabel);
+          if (!clubPoker) {
+            return sendJson(req, res, 400, { error: '社内扑克当前暂未入库（可在社长后台开启入库，或改选【自备/待定】）' });
           }
+          gameId = clubPoker.id;
+          lockHours = clubPoker.lock_hours;
+        } else {
+          gameId = null;
         }
         gameName = variantLabel.startsWith('扑克') ? variantLabel : `扑克 · ${variantLabel}`;
         if (!coverUrl) {

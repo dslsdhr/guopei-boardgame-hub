@@ -46,6 +46,17 @@ const POKER_PRESETS = [
   { name: '自定义', seats: 4 }
 ];
 
+function pickBestClubPoker(pokerGames, presetName = '掼蛋', availMap = {}) {
+  if (!pokerGames || pokerGames.length === 0) return null;
+  const preferGuandan = presetName === '掼蛋';
+  const sorted = [...pokerGames].sort((a, b) => {
+    const aIsGd = a.name.includes('掼蛋') ? 1 : 0;
+    const bIsGd = b.name.includes('掼蛋') ? 1 : 0;
+    return preferGuandan ? bIsGd - aIsGd : aIsGd - bIsGd;
+  });
+  return sorted.find(g => !availMap[g.id]?.blockedReason) || sorted[0];
+}
+
 export default function CreateTableModal({
   selectedWeek,
   serverDate,
@@ -84,17 +95,31 @@ export default function CreateTableModal({
   const [mahjongCustomRule, setMahjongCustomRule] = useState('');
 
   // Poker specific
-  const [pokerPreset, setPokerPreset] = useState('掼蛋');
+  const [pokerPreset, setPokerPreset] = useState(
+    initialGame?.category === '扑克' && !initialGame.name.includes('掼蛋') ? '斗地主' : '掼蛋'
+  );
   const [pokerCustomName, setPokerCustomName] = useState('');
 
   // Players & Duration
-  const [maxPlayers, setMaxPlayers] = useState(defaultClubGame ? Math.min(defaultClubGame.max_players, 12) : 4);
+  const [maxPlayers, setMaxPlayers] = useState(
+    initialGame?.category === '扑克' && !initialGame.name.includes('掼蛋')
+      ? 3
+      : defaultClubGame
+      ? Math.min(defaultClubGame.max_players, 12)
+      : 4
+  );
   const [minPlayers, setMinPlayers] = useState(defaultClubGame ? Math.max(2, defaultClubGame.min_players) : 2);
   const [lockHours, setLockHours] = useState(defaultClubGame?.lock_hours || 2);
 
   // Special role mode & Tagline
-  const [creatorMode, setCreatorMode] = useState('player_and_special');
-  const [tagline, setTagline] = useState(defaultClubGame?.tagline || '');
+  const [creatorMode, setCreatorMode] = useState(
+    initialGame && initialGame.category !== '德美毛' ? 'player' : 'player_and_special'
+  );
+  const [tagline, setTagline] = useState(
+    initialGame?.category === '扑克' || initialGame?.category === '麻将'
+      ? ''
+      : defaultClubGame?.tagline || ''
+  );
   const [isTaglineManual, setIsTaglineManual] = useState(false);
   const [notes, setNotes] = useState('');
 
@@ -142,14 +167,15 @@ export default function CreateTableModal({
       setGameSource((mahjongConfig?.clubStock || 0) > 0 ? '社内提供' : '自备');
       setTagline('');
     } else if (nextCat === '扑克') {
-      setSelectedGameId(null);
+      const pokerAvail = games.filter(g => g.category === '扑克' && g.is_available && g.stock_count > 0);
+      const bestPoker = pickBestClubPoker(pokerAvail, '掼蛋');
       setPokerPreset('掼蛋');
+      setSelectedGameId(bestPoker?.id || null);
       setMinPlayers(2);
       setMaxPlayers(4);
-      setLockHours(2);
+      setLockHours(bestPoker?.lock_hours || 1);
       setCreatorMode('player');
-      const hasClubPoker = games.some(g => g.category === '扑克' && g.is_available && g.stock_count > 0);
-      setGameSource(hasClubPoker ? '社内提供' : '自备');
+      setGameSource(pokerAvail.length > 0 ? '社内提供' : '自备');
       setTagline('');
     } else {
       const avail = games.filter(g => g.is_available && g.stock_count > 0 && g.category === nextCat);
@@ -200,21 +226,22 @@ export default function CreateTableModal({
         t => t.play_date === playDate && t.game_id === g.id && t.game_source === '社内提供' && t.status !== 'closed'
       );
       let blockedReason = '';
+      let peakUsed = 0;
       const checkPoints = [
         curStartMin,
         ...sameDay.map(getTableStartMin).filter(p => p > curStartMin && p < curEndMin)
       ];
       for (const p of checkPoints) {
         const overlap = sameDay.filter(t => getTableStartMin(t) <= p && p < getTableEndMin(t));
-        if (overlap.length >= g.stock_count) {
-          blockedReason = `${getTableStartLabel(overlap[0])}-${getTableEndLabel(overlap[0])} 已被借用`;
-          break;
+        if (overlap.length > peakUsed) peakUsed = overlap.length;
+        if (!blockedReason && overlap.length >= g.stock_count) {
+          blockedReason = `${getTableStartLabel(overlap[0])}-${getTableEndLabel(overlap[0])} 已被借满`;
         }
       }
       const sameDayHint = !blockedReason && sameDay.length > 0
         ? `当天 ${sameDay.map(t => getTableStartLabel(t)).join('/')} 已有局`
         : '';
-      map[g.id] = { blockedReason, sameDayHint };
+      map[g.id] = { blockedReason, sameDayHint, peakUsed };
     }
     return map;
   }, [categoryClubGames, existingTables, playDate, resolvedTimeState]);
@@ -224,7 +251,21 @@ export default function CreateTableModal({
     setErrorMsg('');
     setPendingAlertBanner(src === '待定');
 
-    if (category === '麻将' || category === '扑克') {
+    if (category === '麻将') {
+      if (!isTaglineManual) setTagline('');
+      return;
+    }
+
+    if (category === '扑克') {
+      if (src === '社内提供') {
+        const target =
+          categoryClubGames.find(g => g.id === selectedGameId && !gameAvailabilityMap[g.id]?.blockedReason) ||
+          pickBestClubPoker(categoryClubGames, pokerPreset, gameAvailabilityMap);
+        setSelectedGameId(target?.id || null);
+        if (target) setLockHours(target.lock_hours);
+      } else {
+        setSelectedGameId(null);
+      }
       if (!isTaglineManual) setTagline('');
       return;
     }
@@ -367,6 +408,10 @@ export default function CreateTableModal({
     }
     if (category === '扑克' && !payload.pokerVariant) {
       setErrorMsg('请输入扑克自定义玩法名称');
+      return;
+    }
+    if (category === '扑克' && gameSource === '社内提供' && !payload.gameId) {
+      setErrorMsg('请选择要借用的社内扑克类型，或切换为【自备/待定】');
       return;
     }
     if (category !== '麻将' && category !== '扑克') {
@@ -692,6 +737,13 @@ export default function CreateTableModal({
                       setMaxPlayers(p.seats);
                       setCoverCandidates([]);
                       setCoverUrl('');
+                      if (gameSource === '社内提供') {
+                        const best = pickBestClubPoker(categoryClubGames, p.name, gameAvailabilityMap);
+                        if (best) {
+                          setSelectedGameId(best.id);
+                          setLockHours(best.lock_hours);
+                        }
+                      }
                     }}
                     className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
                       pokerPreset === p.name
@@ -712,6 +764,66 @@ export default function CreateTableModal({
                   className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm"
                 />
               )}
+
+              {gameSource === '社内提供' && (
+                <div className="pt-1 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">选择借用社内扑克物资</span>
+                    <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
+                      社内共 {categoryClubGames.reduce((sum, g) => sum + (g.stock_count || 0), 0)} 副已入库
+                    </span>
+                  </div>
+                  {categoryClubGames.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-600">
+                      社内暂无已入库扑克，请将上方来源切换为【自备】或【待定】。
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {categoryClubGames.map(g => {
+                        const st = gameAvailabilityMap[g.id] || { peakUsed: 0 };
+                        const disabled = Boolean(st.blockedReason);
+                        const active = selectedGameId === g.id && !disabled;
+                        const remain = Math.max(0, g.stock_count - (st.peakUsed || 0));
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              setSelectedGameId(g.id);
+                              setLockHours(g.lock_hours);
+                            }}
+                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors ${
+                              disabled
+                                ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                                : active
+                                ? 'bg-indigo-50 border-indigo-600 ring-1 ring-indigo-600 cursor-pointer'
+                                : 'bg-white border-slate-200 hover:border-indigo-300 cursor-pointer'
+                            }`}
+                          >
+                            <img
+                              src={g.cover_url}
+                              alt={g.name}
+                              className="w-10 h-10 rounded-lg object-cover shrink-0 bg-slate-200"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold text-slate-900 truncate">{g.name}</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                当前可用 {remain}/{g.stock_count} 副 · 锁 {g.lock_hours}h
+                              </div>
+                              {st.blockedReason && (
+                                <div className="text-[10px] font-bold text-rose-600 mt-0.5">{st.blockedReason}</div>
+                              )}
+                            </div>
+                            {active && <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-4 pt-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-indigo-600" />

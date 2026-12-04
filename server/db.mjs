@@ -286,6 +286,22 @@ export function initDatabase() {
     `).run();
   } catch {}
 
+  // Ensure club's 2 standard poker decks exist alongside the 5 Guandan decks
+  try {
+    db.prepare(`
+      INSERT OR IGNORE INTO games (
+        seq, name, category, sub_category, min_players, max_players,
+        duration_text, lock_hours, tagline, source_type, holder,
+        status, is_available, stock_count, cover_url, notes
+      ) VALUES (
+        56, '普通扑克（2副）', '扑克', '扑克', 2, 10,
+        '20-60分钟', 1, '斗地主/德州/升级/干瞪眼百搭标准扑克！随时组局欢乐开打',
+        '个人持有', '杜首良', '已入库', 1, 2, '/covers/club_56.jpg',
+        '2副标准扑克牌（除5副掼蛋专用牌外）'
+      )
+    `).run();
+  } catch {}
+
   if (!getSetting('admin_password_hash')) {
     setSetting('admin_password_hash', hashPassword('888888'));
   }
