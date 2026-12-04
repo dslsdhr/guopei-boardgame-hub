@@ -389,6 +389,27 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Self-Service Guest Registration for users not yet on the club roster
+    if (req.method === 'POST' && pathname === '/api/members/register-guest') {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').replace(/\s+/g, '').trim().slice(0, 20);
+      const className = String(body.class_name || '社外/其他班').replace(/\s+/g, '').trim().slice(0, 30) || '社外/其他班';
+      if (!name || name.length < 2) {
+        return sendJson(req, res, 400, { error: '请输入真实姓名或常用称呼（至少 2 个字）' });
+      }
+      const existing = db.prepare('SELECT id, name, class_name, role, preferred_category, notes FROM members WHERE class_name = ? AND name = ?').get(className, name);
+      if (existing) {
+        return sendJson(req, res, 200, { ok: true, member: existing, existed: true });
+      }
+      const info = db.prepare(`
+        INSERT INTO members (name, class_name, role, preferred_category, notes)
+        VALUES (?, ?, '游客', '', '网页自助注册游客')
+      `).run(name, className);
+      const created = db.prepare('SELECT id, name, class_name, role, preferred_category, notes FROM members WHERE id = ?').get(Number(info.lastInsertRowid));
+      broadcastEvent('catalog_updated', {});
+      return sendJson(req, res, 201, { ok: true, member: created, existed: false });
+    }
+
     // Online Cover Search & Cache API
     if (req.method === 'GET' && pathname === '/api/covers/search') {
       const q = (urlObj.searchParams.get('q') || '').trim();
@@ -1091,15 +1112,23 @@ const server = http.createServer(async (req, res) => {
       const adminMemberMatch = pathname.match(/^\/api\/admin\/members\/(\d+)$/);
       if (adminMemberMatch && req.method === 'PUT') {
         const id = Number(adminMemberMatch[1]);
+        const existing = db.prepare('SELECT * FROM members WHERE id = ?').get(id);
+        if (!existing) return sendJson(req, res, 404, { error: '成员不存在' });
         const body = await readJsonBody(req);
-        const name = String(body.name || '').trim();
-        const className = String(body.class_name || '').trim();
+        const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+        const className = body.class_name !== undefined ? String(body.class_name).trim() : existing.class_name;
+        const role = body.role !== undefined ? (String(body.role).trim() || '普通成员') : existing.role;
+        const pref = body.preferred_category !== undefined ? String(body.preferred_category).trim() : existing.preferred_category;
+        const notes = body.notes !== undefined ? String(body.notes).trim() : existing.notes;
         if (!name || !className) return sendJson(req, res, 400, { error: '班级与姓名不能为空' });
         db.prepare(`
           UPDATE members SET name = ?, class_name = ?, role = ?, preferred_category = ?, notes = ?
           WHERE id = ?
-        `).run(name, className, String(body.role || '普通成员').trim(), String(body.preferred_category || '').trim(), String(body.notes || '').trim(), id);
+        `).run(name, className, role, pref, notes, id);
+        db.prepare('UPDATE forum_posts SET author_name = ?, author_class = ?, author_role = ? WHERE author_member_id = ?').run(name, className, role, id);
+        db.prepare('UPDATE forum_replies SET author_name = ?, author_class = ?, author_role = ? WHERE author_member_id = ?').run(name, className, role, id);
         broadcastEvent('catalog_updated', {});
+        broadcastEvent('forum_updated', {});
         return sendJson(req, res, 200, { ok: true });
       }
 
@@ -1511,14 +1540,19 @@ const server = http.createServer(async (req, res) => {
           const pCnt = db.prepare('SELECT COUNT(*) AS c FROM table_players WHERE table_id = ?').get(sharedTableId).c;
           const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const hostOrigin = `http://${req.headers.host || '60.205.226.128:8088'}`;
-          const ogTitle = esc(`【桌游组局】${tRow.game_name}（${tRow.play_date.slice(5)} ${tRow.start_hour}:00）`);
-          const ogDesc = esc(`${tRow.tagline ? tRow.tagline + ' ｜ ' : ''}已报 ${pCnt}/${tRow.max_players} 人 · 桌主 ${tRow.creator_name}`);
+          const rem = Math.max(0, tRow.max_players - pCnt);
+          const ogTitle = esc(`【${tRow.play_date.slice(5)} ${tRow.start_hour}:00 ${rem > 0 ? `差${rem}人` : '已满'}】${tRow.game_name}`);
+          const ogDesc = esc(`${tRow.tagline ? tRow.tagline + ' ｜ ' : ''}${tRow.game_source} · 已报 ${pCnt}/${tRow.max_players} 人 · 桌主 ${tRow.creator_name}`);
           const ogImg = esc(tRow.cover_url?.startsWith('http') ? tRow.cover_url : `${hostOrigin}${tRow.cover_url || '/covers/cat_euro.jpg'}`);
           const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8')
             .replace(/<title>[\s\S]*?<\/title>/i, `<title>${ogTitle}</title>`)
             .replace(
               '</head>',
-              `  <meta property="og:type" content="website" />\n  <meta property="og:title" content="${ogTitle}" />\n  <meta property="og:description" content="${ogDesc}" />\n  <meta property="og:image" content="${ogImg}" />\n</head>`
+              `  <meta name="description" content="${ogDesc}" />\n  <meta itemprop="name" content="${ogTitle}" />\n  <meta itemprop="description" content="${ogDesc}" />\n  <meta itemprop="image" content="${ogImg}" />\n  <meta property="og:type" content="website" />\n  <meta property="og:title" content="${ogTitle}" />\n  <meta property="og:description" content="${ogDesc}" />\n  <meta property="og:image" content="${ogImg}" />\n</head>`
+            )
+            .replace(
+              '<body>',
+              `<body>\n  <div style="position:absolute;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none;z-index:-1"><img src="${ogImg}" width="320" height="320" alt="" /></div>`
             );
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
           res.end(rawHtml);

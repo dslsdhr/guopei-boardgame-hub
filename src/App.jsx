@@ -795,11 +795,16 @@ export default function App() {
         <LoginModal
           members={members}
           currentUser={currentUser}
-          onSelectUser={m => {
+          onSelectUser={(m, meta) => {
             setCurrentUser(m);
             localStorage.setItem('bgclub_user', JSON.stringify(m));
             setShowLoginModal(false);
-            notify(`欢迎回来，${m.class_name} · ${m.name}`, 'success');
+            if (meta?.isNewGuest) {
+              fetchBootstrap(selectedWeek);
+              notify(`已注册游客并登录：${m.class_name} · ${m.name}`, 'success');
+            } else {
+              notify(`欢迎回来，${m.class_name} · ${m.name}`, 'success');
+            }
           }}
           onLogout={() => {
             setCurrentUser(null);

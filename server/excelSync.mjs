@@ -182,7 +182,8 @@ export function exportExcelBuffer({ members = [], games = [], mode = 'submit' })
   const roleRank = role => {
     if (role === '社长') return 1;
     if (role === '副社长') return 2;
-    if (role && role !== '普通成员') return 3;
+    if (role && role !== '普通成员' && role !== '游客') return 3;
+    if (role === '游客') return 5;
     return 4;
   };
 
@@ -197,15 +198,18 @@ export function exportExcelBuffer({ members = [], games = [], mode = 'submit' })
   });
 
   const totalCount = sortedMembers.length;
-  const coreCount = sortedMembers.filter(m => m.role && m.role !== '普通成员').length;
+  const coreCount = sortedMembers.filter(m => m.role && m.role !== '普通成员' && m.role !== '游客').length;
+  const guestCount = sortedMembers.filter(m => m.role === '游客').length;
+  const regularCount = totalCount - coreCount - guestCount;
   const classCount = new Set(sortedMembers.map(m => m.class_name).filter(Boolean)).size;
 
   const wb = XLSX.utils.book_new();
 
   if (mode === 'submit') {
+    const guestNote = guestCount > 0 ? `，游客 ${guestCount} 人` : '';
     const aoa = [
       ['国培桌游社成员花名册', '', '', '', ''],
-      [`成员总数：${totalCount} 人（社团骨干 ${coreCount} 人，普通成员 ${totalCount - coreCount} 人，覆盖 ${classCount} 个班级）`, '', '', '', ''],
+      [`成员总数：${totalCount} 人（社团骨干 ${coreCount} 人，普通成员 ${regularCount} 人${guestNote}，覆盖 ${classCount} 个班级）`, '', '', '', ''],
       ['序号', '姓名', '班级', '社团职务', '备注']
     ];
     sortedMembers.forEach((m, i) => {

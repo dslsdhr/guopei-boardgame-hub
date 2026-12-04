@@ -34,6 +34,7 @@ export default function AdminModal({
 
   // Member form state
   const [memberSearch, setMemberSearch] = useState('');
+  const [memberRoleFilter, setMemberRoleFilter] = useState('ALL'); // 'ALL' | '游客' | '普通成员' | 'OFFICER'
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberClass, setNewMemberClass] = useState('');
   const [newMemberRole, setNewMemberRole] = useState('普通成员');
@@ -242,6 +243,22 @@ export default function AdminModal({
     }
   };
 
+  const handleUpdateMemberRole = async (m, nextRole) => {
+    try {
+      await apiAdmin(`/api/admin/members/${m.id}`, 'PUT', {
+        name: m.name,
+        class_name: m.class_name,
+        role: nextRole,
+        preferred_category: m.preferred_category || '',
+        notes: m.notes || ''
+      });
+      showNotice(`已将【${m.class_name} - ${m.name}】的身份修改为「${nextRole}」`);
+      onRefresh();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   const handleAddMember = async e => {
     e.preventDefault();
     if (!newMemberName.trim() || !newMemberClass.trim()) return;
@@ -354,9 +371,22 @@ export default function AdminModal({
     g => !gameSearch.trim() || g.name.toLowerCase().includes(gameSearch.toLowerCase()) || g.category.includes(gameSearch)
   );
 
-  const filteredMembers = members.filter(
-    m => !memberSearch.trim() || m.name.includes(memberSearch) || m.class_name.includes(memberSearch)
-  );
+  const guestCount = members.filter(m => m.role === '游客').length;
+  const officerCount = members.filter(m => m.role && m.role !== '普通成员' && m.role !== '游客').length;
+  const regularCount = members.length - guestCount - officerCount;
+
+  const filteredMembers = members.filter(m => {
+    if (memberRoleFilter === '游客' && m.role !== '游客') return false;
+    if (memberRoleFilter === '普通成员' && m.role !== '普通成员') return false;
+    if (memberRoleFilter === 'OFFICER' && (!m.role || m.role === '普通成员' || m.role === '游客')) return false;
+    if (memberSearch.trim()) {
+      const kw = memberSearch.trim().toLowerCase();
+      if (!m.name.toLowerCase().includes(kw) && !m.class_name.toLowerCase().includes(kw) && !(m.role || '').includes(kw)) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-xs p-0 sm:p-4">
@@ -689,6 +719,7 @@ export default function AdminModal({
                     className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
                   >
                     <option value="普通成员">普通成员</option>
+                    <option value="游客">游客</option>
                     <option value="骨干">骨干</option>
                     <option value="副社长">副社长</option>
                     <option value="社长">社长</option>
@@ -724,34 +755,80 @@ export default function AdminModal({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
-                {filteredMembers.map(m => (
-                  <div key={m.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-white">
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900">
-                        {m.name}
-                        <span className="ml-1.5 text-[11px] font-normal text-slate-500">{m.class_name}</span>
-                      </div>
-                      {m.role !== '普通成员' && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
-                          {m.role}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={async () => {
-                        if (window.confirm(`确定从花名册移除【${m.class_name} - ${m.name}】吗？`)) {
-                          await apiAdmin(`/api/admin/members/${m.id}`, 'DELETE');
-                          onRefresh();
-                        }
-                      }}
-                      aria-label={`移除 ${m.name}`}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { id: 'ALL', label: `全部 (${members.length})` },
+                  { id: '游客', label: `游客 (${guestCount})` },
+                  { id: '普通成员', label: `正式社员 (${regularCount})` },
+                  { id: 'OFFICER', label: `社团骨干 (${officerCount})` }
+                ].map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMemberRoleFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      memberRoleFilter === f.id
+                        ? f.id === '游客'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-900 text-white'
+                        : f.id === '游客' && guestCount > 0
+                        ? 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
                 ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
+                {filteredMembers.map(m => {
+                  const roleVal = m.role || '普通成员';
+                  const selectStyle =
+                    roleVal === '游客'
+                      ? 'bg-sky-50 text-sky-700 border-sky-300'
+                      : roleVal === '普通成员'
+                      ? 'bg-slate-50 text-slate-700 border-slate-200'
+                      : roleVal === '骨干'
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                      : 'bg-amber-50 text-amber-900 border-amber-300';
+                  return (
+                    <div key={m.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-white">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {m.name}
+                          <span className="ml-1.5 text-[11px] font-normal text-slate-500">{m.class_name}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          aria-label={`修改 ${m.name} 身份`}
+                          value={roleVal}
+                          onChange={e => handleUpdateMemberRole(m, e.target.value)}
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 ${selectStyle}`}
+                        >
+                          <option value="游客">游客</option>
+                          <option value="普通成员">普通成员</option>
+                          <option value="骨干">骨干</option>
+                          <option value="副社长">副社长</option>
+                          <option value="社长">社长</option>
+                        </select>
+                        <button
+                          onClick={async () => {
+                            if (window.confirm(`确定从花名册移除【${m.class_name} - ${m.name}】吗？`)) {
+                              await apiAdmin(`/api/admin/members/${m.id}`, 'DELETE');
+                              onRefresh();
+                            }
+                          }}
+                          aria-label={`移除 ${m.name}`}
+                          className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}

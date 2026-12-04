@@ -437,7 +437,13 @@ export default function ForumSection({
                         {shortenClassName(post.author_class)}
                       </span>
                       {post.author_role && post.author_role !== '普通成员' && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            post.author_role === '游客'
+                              ? 'bg-sky-100 text-sky-700'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
                           {post.author_role}
                         </span>
                       )}
