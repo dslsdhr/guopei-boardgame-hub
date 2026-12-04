@@ -135,7 +135,14 @@ function getEffectiveMahjongLockHours() {
   return Math.max(1, Number(getSetting('mahjong_lock_hours', '2')));
 }
 
-function getHydratedTablesForWeek(weekKey) {
+function isTableTimeEnded(table, bjNow = getBeijingNow()) {
+  const [y, m, d] = String(table.play_date || '').split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const endMs = new Date(y, m - 1, d, Number(table.end_hour) || 24, 0, 0).getTime();
+  return bjNow.getTime() >= endMs;
+}
+
+function getHydratedTablesForWeek(weekKey, bjNow = getBeijingNow()) {
   const tables = db.prepare(`
     SELECT * FROM tables_room
     WHERE week_key = ?
@@ -156,10 +163,26 @@ function getHydratedTablesForWeek(weekKey) {
   for (const p of players) {
     if (map.has(p.table_id)) map.get(p.table_id).push(p);
   }
-  return tables.map(t => ({
-    ...t,
-    players: map.get(t.id) || []
-  }));
+  const hydrated = tables.map(t => {
+    const timeEnded = isTableTimeEnded(t, bjNow);
+    const isEnded = timeEnded || t.status === 'closed';
+    return {
+      ...t,
+      time_ended: timeEnded,
+      is_ended: isEnded,
+      players: map.get(t.id) || []
+    };
+  });
+
+  // Sort active/upcoming tables first (chronological), and push ended/closed tables to the very bottom
+  hydrated.sort((a, b) => {
+    if (a.is_ended !== b.is_ended) return a.is_ended ? 1 : -1;
+    if (a.play_date !== b.play_date) return a.play_date.localeCompare(b.play_date);
+    if (a.start_hour !== b.start_hour) return a.start_hour - b.start_hour;
+    return a.id - b.id;
+  });
+
+  return hydrated;
 }
 
 function checkGameInventory(playDate, startHour, lockHours, category, gameId, gameSource) {
@@ -341,7 +364,7 @@ const server = http.createServer(async (req, res) => {
 
       const members = db.prepare('SELECT id, name, class_name, role, preferred_category, notes FROM members ORDER BY class_name ASC, id ASC').all();
       const games = db.prepare('SELECT * FROM games ORDER BY is_available DESC, COALESCE(seq, 9999) ASC, id ASC').all();
-      const tables = getHydratedTablesForWeek(selectedWeek);
+      const tables = getHydratedTablesForWeek(selectedWeek, bjNow);
       const weekRows = db.prepare('SELECT DISTINCT week_key FROM tables_room ORDER BY week_key DESC LIMIT 16').all();
 
       return sendJson(req, res, 200, {
@@ -717,6 +740,10 @@ const server = http.createServer(async (req, res) => {
         if (table.status !== 'open') {
           db.exec('ROLLBACK');
           return sendJson(req, res, 400, { error: table.status === 'locked' ? '该麻将桌已满员锁定' : `该牌桌已关闭（${table.close_reason || '已结束招募'}）` });
+        }
+        if (isTableTimeEnded(table)) {
+          db.exec('ROLLBACK');
+          return sendJson(req, res, 400, { error: '本场活动已结束' });
         }
 
         const currentPlayers = db.prepare('SELECT * FROM table_players WHERE table_id = ?').all(tableId);

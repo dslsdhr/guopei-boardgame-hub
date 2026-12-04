@@ -171,8 +171,27 @@ export default function App() {
     return `${prefix} · ${startDt.getMonth() + 1}.${String(startDt.getDate()).padStart(2, '0')} - ${endDt.getMonth() + 1}.${String(endDt.getDate()).padStart(2, '0')}`;
   }, [selectedWeek, currentMonday]);
 
+  const sortedTables = useMemo(() => {
+    const now = new Date();
+    const bjNow = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+    return tables
+      .map(t => {
+        const [y, m, d] = String(t.play_date || '').split('-').map(Number);
+        const clientTimeEnded = y ? bjNow.getTime() >= new Date(y, m - 1, d, Number(t.end_hour) || 24, 0, 0).getTime() : false;
+        const timeEnded = Boolean(t.time_ended) || clientTimeEnded;
+        const isEnded = Boolean(t.is_ended) || timeEnded || t.status === 'closed';
+        return { ...t, time_ended: timeEnded, is_ended: isEnded };
+      })
+      .sort((a, b) => {
+        if (a.is_ended !== b.is_ended) return a.is_ended ? 1 : -1;
+        if (a.play_date !== b.play_date) return a.play_date.localeCompare(b.play_date);
+        if (a.start_hour !== b.start_hour) return a.start_hour - b.start_hour;
+        return a.id - b.id;
+      });
+  }, [tables]);
+
   const filteredTables = useMemo(() => {
-    return tables.filter(t => {
+    return sortedTables.filter(t => {
       if (dayFilter !== 'ALL' && t.play_date !== dayFilter) return false;
       if (catFilter === 'MINE') {
         if (!currentUser) return false;
@@ -183,17 +202,28 @@ export default function App() {
       if (catFilter !== 'ALL' && t.category !== catFilter) return false;
       return true;
     });
-  }, [tables, dayFilter, catFilter, currentUser]);
+  }, [sortedTables, dayFilter, catFilter, currentUser]);
+
+  const activeFilteredTables = useMemo(
+    () => filteredTables.filter(t => !t.is_ended),
+    [filteredTables]
+  );
+  const endedFilteredTables = useMemo(
+    () => filteredTables.filter(t => t.is_ended),
+    [filteredTables]
+  );
 
   const dayCounts = useMemo(() => {
     const counts = {};
-    for (const t of tables) {
+    for (const t of sortedTables) {
       if (t.status !== 'closed') {
-        counts[t.play_date] = (counts[t.play_date] || 0) + 1;
+        if (!counts[t.play_date]) counts[t.play_date] = { total: 0, active: 0 };
+        counts[t.play_date].total += 1;
+        if (!t.is_ended) counts[t.play_date].active += 1;
       }
     }
     return counts;
-  }, [tables]);
+  }, [sortedTables]);
 
   const ensureLoggedIn = () => {
     if (!currentUser) {
@@ -508,7 +538,9 @@ export default function App() {
                 整周全部 ({tables.length})
               </button>
               {weekDays.map(d => {
-                const count = dayCounts[d.ymd] || 0;
+                const stat = dayCounts[d.ymd] || { total: 0, active: 0 };
+                const count = stat.total;
+                const hasActive = stat.active > 0;
                 const active = dayFilter === d.ymd;
                 const isToday = d.ymd === serverDate;
                 return (
@@ -528,7 +560,11 @@ export default function App() {
                     {count > 0 && (
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
-                          active ? 'bg-emerald-500 text-white' : 'bg-indigo-600 text-white'
+                          active
+                            ? 'bg-emerald-500 text-white'
+                            : hasActive
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-slate-400 text-white'
                         }`}
                       >
                         {count}
@@ -606,22 +642,56 @@ export default function App() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
-            {filteredTables.map(table => (
-              <TableCard
-                key={table.id}
-                table={table}
-                currentUser={currentUser}
-                isAdmin={Boolean(adminToken)}
-                members={members}
-                onJoin={t => handleJoin(t, false)}
-                onLeave={handleLeave}
-                onSpecialRole={handleSpecialRole}
-                onProvideGame={handleProvideGame}
-                onCancelTable={handleCancelTable}
-                onAdminAction={handleAdminAction}
-              />
-            ))}
+          <div className="space-y-7">
+            {activeFilteredTables.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+                {activeFilteredTables.map(table => (
+                  <TableCard
+                    key={table.id}
+                    table={table}
+                    currentUser={currentUser}
+                    isAdmin={Boolean(adminToken)}
+                    members={members}
+                    onJoin={t => handleJoin(t, false)}
+                    onLeave={handleLeave}
+                    onSpecialRole={handleSpecialRole}
+                    onProvideGame={handleProvideGame}
+                    onCancelTable={handleCancelTable}
+                    onAdminAction={handleAdminAction}
+                  />
+                ))}
+              </div>
+            )}
+
+            {endedFilteredTables.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3 pt-1">
+                  <div className="h-px bg-slate-200 flex-1" />
+                  <span className="text-xs font-bold text-slate-500 bg-slate-200/70 px-3 py-1 rounded-full">
+                    已结束 / 已关闭场次（{endedFilteredTables.length} 桌）
+                  </span>
+                  <div className="h-px bg-slate-200 flex-1" />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+                  {endedFilteredTables.map(table => (
+                    <TableCard
+                      key={table.id}
+                      table={table}
+                      currentUser={currentUser}
+                      isAdmin={Boolean(adminToken)}
+                      members={members}
+                      onJoin={t => handleJoin(t, false)}
+                      onLeave={handleLeave}
+                      onSpecialRole={handleSpecialRole}
+                      onProvideGame={handleProvideGame}
+                      onCancelTable={handleCancelTable}
+                      onAdminAction={handleAdminAction}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
