@@ -881,7 +881,10 @@ export default function App() {
             } else {
               await fetchBootstrap(selectedWeek);
             }
-            notify(`约局时间已更新为 ${resData.playDate.slice(5)} ${resData.startTime}`, 'success');
+            notify(
+              `已保存《${resData.gameName || '活动'}》（上限 ${resData.maxPlayers} 人 · ${resData.playDate.slice(5)} ${resData.startTime}）`,
+              'success'
+            );
           }}
         />
       )}
