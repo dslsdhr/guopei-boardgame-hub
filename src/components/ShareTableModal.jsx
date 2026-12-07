@@ -116,12 +116,12 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
     if (!primaryThumb) {
       primaryThumb = document.createElement('div');
       primaryThumb.id = 'wx-share-primary-thumb';
-      primaryThumb.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;height:360px;overflow:hidden;pointer-events:none;z-index:-1;';
       document.body.insertBefore(primaryThumb, document.body.firstChild);
     } else if (primaryThumb !== document.body.firstChild) {
       document.body.insertBefore(primaryThumb, document.body.firstChild);
     }
-    primaryThumb.innerHTML = `<img src="${absCoverUrl}" width="360" height="360" style="display:block;width:360px;height:360px;" alt="" />`;
+    primaryThumb.style.cssText = 'position:fixed;left:0;top:0;width:320px;height:320px;opacity:0.01;overflow:hidden;pointer-events:none;z-index:-1;';
+    primaryThumb.innerHTML = `<img src="${absCoverUrl}" width="320" height="320" decoding="sync" loading="eager" style="display:block;width:320px;height:320px;" alt="" />`;
   }, [table.id, verTag, cardTitle, absCoverUrl]);
 
   const handleCopy = async mode => {

@@ -1879,7 +1879,7 @@ const server = http.createServer(async (req, res) => {
             )
             .replace(
               /(<body[^>]*>)/i,
-              `$1\n  <div id="wx-share-primary-thumb" style="position:fixed;left:-9999px;top:0;width:360px;height:360px;overflow:hidden;pointer-events:none;z-index:-1;"><img src="${ogImg}" width="360" height="360" style="display:block;width:360px;height:360px;" alt="" /></div>`
+              `$1\n  <div id="wx-share-primary-thumb" style="position:fixed;left:0;top:0;width:320px;height:320px;opacity:0.01;overflow:hidden;pointer-events:none;z-index:-1;"><img src="${ogImg}" width="320" height="320" decoding="sync" loading="eager" style="display:block;width:320px;height:320px;" alt="" /></div>`
             );
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate' });
           res.end(rawHtml);
