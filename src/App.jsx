@@ -19,7 +19,7 @@ import CreateTableModal from './components/CreateTableModal';
 import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
 import InventoryModal from './components/InventoryModal';
-import ShareTableModal from './components/ShareTableModal';
+import ShareTableModal, { computeTableShareVersion } from './components/ShareTableModal';
 import RescheduleModal from './components/RescheduleModal';
 import {
   getWeekDays,
@@ -42,6 +42,19 @@ const CATEGORY_FILTERS = [
   { id: '跑团', label: '跑团' },
   { id: '剧本杀', label: '剧本杀' }
 ];
+
+const INITIAL_URL_PARAMS = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+const INITIAL_URL_TABLE_ID = /^\d+$/.test(INITIAL_URL_PARAMS.get('table') || '')
+  ? Number(INITIAL_URL_PARAMS.get('table'))
+  : null;
+const INITIAL_URL_VER = INITIAL_URL_PARAMS.get('v') || '';
+
+function isMobileShareEnv() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|MicroMessenger/i.test(ua)) return true;
+  return typeof window !== 'undefined' && window.innerWidth < 640;
+}
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -148,10 +161,41 @@ export default function App() {
     fetchBootstrap(selectedWeek || undefined, !selectedWeek && pendingScrollTableId ? pendingScrollTableId : undefined);
   }, [selectedWeek, fetchBootstrap]);
 
-  // Smooth scroll & highlight when arriving from a shared WeChat link (?table=<id>)
+  const handleTriggerShare = useCallback((table, justCreated = false) => {
+    if (!table) return;
+    if (isMobileShareEnv()) {
+      const ver = computeTableShareVersion(table);
+      if (INITIAL_URL_TABLE_ID !== table.id || INITIAL_URL_VER !== ver) {
+        try {
+          sessionStorage.setItem(
+            'bgclub_pending_share_modal',
+            JSON.stringify({ tableId: table.id, justCreated })
+          );
+        } catch {}
+        window.location.assign(`/?table=${table.id}&v=${ver}`);
+        return;
+      }
+    }
+    setShareModalState({ table, justCreated });
+  }, []);
+
+  // Smooth scroll & highlight (or auto-open share overlay after fresh SSR navigation) when arriving at ?table=<id>
   useEffect(() => {
     if (!pendingScrollTableId || loading || tables.length === 0) return;
     const found = tables.find(t => t.id === pendingScrollTableId);
+    let openedShareGuide = false;
+    try {
+      const rawPending = sessionStorage.getItem('bgclub_pending_share_modal');
+      if (rawPending) {
+        sessionStorage.removeItem('bgclub_pending_share_modal');
+        const parsed = JSON.parse(rawPending);
+        if (found && Number(parsed.tableId) === found.id) {
+          openedShareGuide = true;
+          setShareModalState({ table: found, justCreated: Boolean(parsed.justCreated) });
+        }
+      }
+    } catch {}
+
     if (found) {
       setDayFilter('ALL');
       setCatFilter('ALL');
@@ -159,13 +203,12 @@ export default function App() {
         const el = document.getElementById(`table-card-${found.id}`);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 180);
-      notify(`已为您定位到《${found.game_name}》，点击空座即可上车！`, 'success');
+      if (!openedShareGuide) {
+        notify(`已为您定位到《${found.game_name}》，点击空座即可上车！`, 'success');
+      }
       setTimeout(() => setHighlightTableId(null), 8000);
     }
     setPendingScrollTableId(null);
-    if (window.location.search.includes('table=')) {
-      window.history.replaceState({}, '', window.location.pathname + window.location.hash);
-    }
   }, [pendingScrollTableId, loading, tables]);
 
   useEffect(() => {
@@ -704,7 +747,7 @@ export default function App() {
                     onProvideGame={handleProvideGame}
                     onCancelTable={handleCancelTable}
                     onReschedule={t => setRescheduleTable(t)}
-                    onShare={t => setShareModalState({ table: t, justCreated: false })}
+                    onShare={t => handleTriggerShare(t, false)}
                     onAdminAction={handleAdminAction}
                   />
                 ))}
@@ -850,7 +893,7 @@ export default function App() {
             const fresh = await fetchBootstrap(targetWeek);
             const created = fresh?.tables?.find(t => t.id === data.tableId);
             if (created) {
-              setShareModalState({ table: created, justCreated: true });
+              handleTriggerShare(created, true);
             } else {
               notify('牌桌创建成功，快喊同学们来入座吧！', 'success');
             }

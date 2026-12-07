@@ -13,6 +13,16 @@ import {
   getTableStartLabel
 } from '../utils/dateUtils';
 
+export function computeTableShareVersion(table) {
+  if (!table) return '1';
+  const raw = `${table.id}|${table.game_name}|${table.cover_url}|${table.play_date}|${getTableStartLabel(table)}|${(table.players || []).length}/${table.max_players}`;
+  let h = 0;
+  for (let i = 0; i < raw.length; i++) {
+    h = ((h << 5) - h + raw.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h).toString(36);
+}
+
 function copyTextFallback(text) {
   if (navigator.clipboard && window.isSecureContext) {
     return navigator.clipboard.writeText(text);
@@ -47,24 +57,24 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
     return typeof window !== 'undefined' && window.innerWidth < 640;
   }, []);
 
+  const verTag = useMemo(() => computeTableShareVersion(table), [table]);
+
   const shareUrl = useMemo(() => {
     const origin = window.location.origin;
-    return `${origin}/?table=${table.id}`;
-  }, [table.id]);
+    return `${origin}/?table=${table.id}&v=${verTag}`;
+  }, [table.id, verTag]);
 
   const absCoverUrl = useMemo(() => {
     const raw = table.cover_url || '/covers/cat_euro.jpg';
-    if (raw.startsWith('http')) return raw;
-    return `${window.location.origin}${raw}`;
-  }, [table.cover_url]);
+    const base = raw.startsWith('http') ? raw : `${window.location.origin}${raw}`;
+    return base.includes('?') ? `${base}&v=${verTag}` : `${base}?v=${verTag}`;
+  }, [table.cover_url, verTag]);
 
   const players = table.players || [];
-  const remaining = Math.max(0, table.max_players - players.length);
 
   const cardTitle = useMemo(() => {
-    const seatTag = remaining > 0 ? `差${remaining}人` : '已满员';
-    return `【${formatPlayDateBadge(table.play_date)} ${getTableStartLabel(table)} ${seatTag}】${table.game_name}`;
-  }, [table, remaining]);
+    return `【${formatPlayDateBadge(table.play_date)} ${getTableStartLabel(table)} · ${players.length}/${table.max_players}】${table.game_name}`;
+  }, [table.play_date, table.max_players, table.game_name, players.length]);
 
   const cardDesc = useMemo(() => {
     const srcLabel = table.game_source === '自备' && table.source_provider
@@ -72,7 +82,7 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
       : table.game_source;
     const parts = [];
     if (table.tagline) parts.push(table.tagline);
-    parts.push(`${srcLabel} · 已报 ${players.length}/${table.max_players} 人 · 桌主 ${table.creator_name}`);
+    parts.push(`人数 ${players.length}/${table.max_players} · ${srcLabel} · 桌主 ${table.creator_name}`);
     if (table.notes) parts.push(table.notes);
     return parts.join(' ｜ ');
   }, [table, players.length]);
@@ -88,38 +98,31 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
       : table.game_source;
     lines.push(`📦 来源：${srcLabel}${rolePart}`);
     const namesStr = players.length > 0 ? `（${players.map(p => p.member_name).join('、')}）` : '';
-    lines.push(
-      remaining > 0
-        ? `💺 进度：已报 ${players.length}/${table.max_players} 人${namesStr}，还差 ${remaining} 人！`
-        : `💺 进度：已满 ${players.length}/${table.max_players} 人${namesStr}`
-    );
+    lines.push(`💺 人数：${players.length}/${table.max_players}${namesStr}`);
     if (table.notes) lines.push(`📌 备注：${table.notes}`);
     lines.push(`👉 点击网页直达本桌报名：${shareUrl}`);
     return lines.join('\n');
-  }, [cardTitle, table, players, remaining, shareUrl]);
+  }, [cardTitle, table, players, shareUrl]);
 
-  // Sync browser URL + document.title + hidden 320px cover image while modal is open
-  // so tapping WeChat's top-right "··· -> 发送给朋友" shares THIS exact table's link & title!
+  // Keep document.title, URL (?table=<id>&v=...), and the first 360x360 off-screen <img> locked onto THIS table
+  // (Crucial: do NOT reset back to '/' when closing the modal, because many WeChat users tap "我知道了" first and THEN tap top-right "···"!)
   useEffect(() => {
-    const prevTitle = document.title;
-    const prevUrl = window.location.pathname + window.location.search + window.location.hash;
     document.title = cardTitle;
-    window.history.replaceState({}, '', `/?table=${table.id}`);
-
-    let hiddenThumb = document.getElementById('wx-share-hidden-thumb');
-    if (!hiddenThumb) {
-      hiddenThumb = document.createElement('div');
-      hiddenThumb.id = 'wx-share-hidden-thumb';
-      hiddenThumb.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none;z-index:-1;';
-      document.body.insertBefore(hiddenThumb, document.body.firstChild);
+    if (window.location.search !== `?table=${table.id}&v=${verTag}`) {
+      window.history.replaceState({}, '', `/?table=${table.id}&v=${verTag}`);
     }
-    hiddenThumb.innerHTML = `<img src="${absCoverUrl}" width="320" height="320" alt="" />`;
 
-    return () => {
-      document.title = prevTitle;
-      window.history.replaceState({}, '', prevUrl.includes('table=') ? '/' : prevUrl);
-    };
-  }, [table.id, cardTitle, absCoverUrl]);
+    let primaryThumb = document.getElementById('wx-share-primary-thumb');
+    if (!primaryThumb) {
+      primaryThumb = document.createElement('div');
+      primaryThumb.id = 'wx-share-primary-thumb';
+      primaryThumb.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;height:360px;overflow:hidden;pointer-events:none;z-index:-1;';
+      document.body.insertBefore(primaryThumb, document.body.firstChild);
+    } else if (primaryThumb !== document.body.firstChild) {
+      document.body.insertBefore(primaryThumb, document.body.firstChild);
+    }
+    primaryThumb.innerHTML = `<img src="${absCoverUrl}" width="360" height="360" style="display:block;width:360px;height:360px;" alt="" />`;
+  }, [table.id, verTag, cardTitle, absCoverUrl]);
 
   const handleCopy = async mode => {
     try {
@@ -135,7 +138,7 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
     }
   };
 
-  // MOBILE EXPERIENCE: Direct WeChat top-right "···" overlay guide (no cluttered copy-text wall)
+  // MOBILE EXPERIENCE: Direct WeChat top-right "···" overlay guide
   if (isMobile) {
     return (
       <div
@@ -163,7 +166,7 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
               {justCreated ? '🎉 开桌成功！快喊群友上车' : '转发本桌链接到微信群'}
             </div>
             <p className="text-xs text-slate-500 leading-relaxed">
-              当前网址已切换为本牌桌专属链接，请直接点微信右上角 <b>「···」→「发送给朋友」</b> 转发卡片：
+              已为您加载本桌专属分享卡片，请直接点击微信右上角 <b>「···」→「发送给朋友」</b> 转发：
             </p>
           </div>
 
@@ -177,7 +180,7 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
               </div>
             </div>
             <img
-              src={table.cover_url || '/covers/cat_euro.jpg'}
+              src={absCoverUrl}
               onError={e => { e.currentTarget.src = '/covers/cat_euro.jpg'; }}
               alt={table.game_name}
               className="w-14 h-14 rounded-xl object-cover shrink-0 bg-slate-200 border border-slate-100"
@@ -237,7 +240,7 @@ export default function ShareTableModal({ table, justCreated = false, onClose, n
               </div>
             </div>
             <img
-              src={table.cover_url || '/covers/cat_euro.jpg'}
+              src={absCoverUrl}
               onError={e => { e.currentTarget.src = '/covers/cat_euro.jpg'; }}
               alt={table.game_name}
               className="w-16 h-16 rounded-xl object-cover shrink-0 bg-slate-200 border border-slate-100"

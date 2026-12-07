@@ -149,17 +149,26 @@ export async function searchCoversOnline(rawQuery, limit = 6) {
 export async function cacheRemoteImage(remoteUrl, gameName = '') {
   if (!remoteUrl || remoteUrl.startsWith('/covers/')) return remoteUrl;
   try {
-    const res = await fetch(remoteUrl, {
+    let targetUrl = remoteUrl;
+    if (targetUrl.includes('oss.gstonegames.com')) {
+      targetUrl = `${targetUrl.split('?')[0]}?x-oss-process=image/resize,m_pad,h_480,w_480,color_FFFFFF/quality,q_85/format,jpg`;
+    }
+    const res = await fetch(targetUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36',
-        'Referer': 'https://image.baidu.com/'
+        'Accept': 'image/jpeg,image/png;q=0.9',
+        'Referer': targetUrl.includes('gstonegames.com') ? 'https://www.gstonegames.com/' : 'https://image.baidu.com/'
       },
       signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 1800 || buf.length > 5 * 1024 * 1024) return null;
-    const hash = crypto.createHash('md5').update(remoteUrl).digest('hex').slice(0, 12);
+    // Reject WebP bytes since WeChat link-share scraper ignores WebP thumbnails
+    if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf.subarray(8, 12).toString() === 'WEBP') {
+      return null;
+    }
+    const hash = crypto.createHash('md5').update(targetUrl).digest('hex').slice(0, 12);
     const filename = `net_${hash}.jpg`;
     fs.writeFileSync(path.join(COVERS_DIR, filename), buf);
     const localUrl = `/covers/${filename}`;

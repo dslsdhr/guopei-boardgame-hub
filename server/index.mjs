@@ -1848,22 +1848,40 @@ const server = http.createServer(async (req, res) => {
         if (tRow && fs.existsSync(indexHtmlPath)) {
           const pCnt = db.prepare('SELECT COUNT(*) AS c FROM table_players WHERE table_id = ?').get(sharedTableId).c;
           const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const [yy, mm, dd] = String(tRow.play_date || '').split('-').map(Number);
+          const wkNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+          const dateBadge = (yy && mm && dd)
+            ? `${wkNames[new Date(yy, mm - 1, dd).getDay()]} (${mm}.${String(dd).padStart(2, '0')})`
+            : String(tRow.play_date || '').slice(5);
           const hostOrigin = `http://${req.headers.host || '60.205.226.128:8088'}`;
-          const rem = Math.max(0, tRow.max_players - pCnt);
-          const ogTitle = esc(`【${tRow.play_date.slice(5)} ${getRowStartLabel(tRow)} ${rem > 0 ? `差${rem}人` : '已满'}】${tRow.game_name}`);
-          const ogDesc = esc(`${tRow.tagline ? tRow.tagline + ' ｜ ' : ''}${tRow.game_source} · 已报 ${pCnt}/${tRow.max_players} 人 · 桌主 ${tRow.creator_name}`);
-          const ogImg = esc(tRow.cover_url?.startsWith('http') ? tRow.cover_url : `${hostOrigin}${tRow.cover_url || '/covers/cat_euro.jpg'}`);
+          const srcLabel = tRow.game_source === '自备' && tRow.source_provider
+            ? `自备(${tRow.source_provider})`
+            : tRow.game_source;
+          const ogTitle = esc(`【${dateBadge} ${getRowStartLabel(tRow)} · ${pCnt}/${tRow.max_players}】${tRow.game_name}`);
+          const descParts = [];
+          if (tRow.tagline) descParts.push(tRow.tagline);
+          descParts.push(`人数 ${pCnt}/${tRow.max_players} · ${srcLabel} · 桌主 ${tRow.creator_name}`);
+          if (tRow.notes) descParts.push(tRow.notes);
+          const ogDesc = esc(descParts.join(' ｜ '));
+          const verTag = encodeURIComponent(urlObj.searchParams.get('v') || '2');
+          const rawCover = tRow.cover_url || '/covers/cat_euro.jpg';
+          const baseImgUrl = rawCover.startsWith('http') ? rawCover : `${hostOrigin}${rawCover}`;
+          const ogImg = esc(baseImgUrl.includes('?') ? `${baseImgUrl}&v=${verTag}` : `${baseImgUrl}?v=${verTag}`);
           const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8')
             .replace(/<title>[\s\S]*?<\/title>/i, `<title>${ogTitle}</title>`)
             .replace(
               '</head>',
-              `  <meta name="description" content="${ogDesc}" />\n  <meta itemprop="name" content="${ogTitle}" />\n  <meta itemprop="description" content="${ogDesc}" />\n  <meta itemprop="image" content="${ogImg}" />\n  <meta property="og:type" content="website" />\n  <meta property="og:title" content="${ogTitle}" />\n  <meta property="og:description" content="${ogDesc}" />\n  <meta property="og:image" content="${ogImg}" />\n</head>`
+              `  <meta name="description" content="${ogDesc}" />\n  <meta itemprop="name" content="${ogTitle}" />\n  <meta itemprop="description" content="${ogDesc}" />\n  <meta itemprop="image" content="${ogImg}" />\n  <meta property="og:type" content="website" />\n  <meta property="og:title" content="${ogTitle}" />\n  <meta property="og:description" content="${ogDesc}" />\n  <meta property="og:image" content="${ogImg}" />\n  <meta property="og:image:width" content="480" />\n  <meta property="og:image:height" content="480" />\n</head>`
             )
             .replace(
-              '<body>',
-              `<body>\n  <div style="position:absolute;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none;z-index:-1"><img src="${ogImg}" width="320" height="320" alt="" /></div>`
+              '<body',
+              `<body`
+            )
+            .replace(
+              /(<body[^>]*>)/i,
+              `$1\n  <div id="wx-share-primary-thumb" style="position:fixed;left:-9999px;top:0;width:360px;height:360px;overflow:hidden;pointer-events:none;z-index:-1;"><img src="${ogImg}" width="360" height="360" style="display:block;width:360px;height:360px;" alt="" /></div>`
             );
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate' });
           res.end(rawHtml);
           return;
         }

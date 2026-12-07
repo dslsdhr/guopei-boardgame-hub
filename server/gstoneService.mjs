@@ -49,8 +49,9 @@ export async function fetchGstoneGameById(gstoneId) {
     let remoteCover = '';
     if (coverMatch && coverMatch[1]) {
       remoteCover = coverMatch[1].startsWith('//') ? `https:${coverMatch[1]}` : coverMatch[1];
-      if (remoteCover.includes('oss.gstonegames.com') && !remoteCover.includes('x-oss-process')) {
-        remoteCover += '?x-oss-process=image/resize,w_480/quality,q_82/format,jpg';
+      if (remoteCover.includes('oss.gstonegames.com')) {
+        const cleanBase = remoteCover.split('?')[0];
+        remoteCover = `${cleanBase}?x-oss-process=image/resize,m_pad,h_480,w_480,color_FFFFFF/quality,q_85/format,jpg`;
       }
     }
 
