@@ -11,7 +11,9 @@ import {
   Package,
   AlertTriangle,
   Sparkles,
-  RefreshCw
+  RefreshCw,
+  GitBranch,
+  Compass
 } from 'lucide-react';
 import LoginModal from './components/LoginModal';
 import TableCard from './components/TableCard';
@@ -21,6 +23,7 @@ import ForumSection from './components/ForumSection';
 import InventoryModal from './components/InventoryModal';
 import ShareTableModal, { computeTableShareVersion } from './components/ShareTableModal';
 import RescheduleModal from './components/RescheduleModal';
+import ThursdayGuideModal, { THURSDAY_GUIDE_DATE } from './components/ThursdayGuideModal';
 import {
   getWeekDays,
   addDays,
@@ -85,6 +88,7 @@ export default function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [shareModalState, setShareModalState] = useState(null); // { table, justCreated }
   const [rescheduleTable, setRescheduleTable] = useState(null);
+  const [guideModalTab, setGuideModalTab] = useState(null); // null | 'tree' | 'quiz'
   const [highlightTableId, setHighlightTableId] = useState(() => {
     const tParam = new URLSearchParams(window.location.search).get('table');
     return tParam && /^\d+$/.test(tParam) ? Number(tParam) : null;
@@ -291,6 +295,27 @@ export default function App() {
       return true;
     });
   }, [sortedTables, dayFilter, catFilter, currentUser]);
+
+  const thuActiveCount = useMemo(
+    () => sortedTables.filter(t => t.play_date === THURSDAY_GUIDE_DATE && t.status !== 'closed' && !t.is_ended).length,
+    [sortedTables]
+  );
+
+  const handleLocateFromGuide = useCallback(table => {
+    setGuideModalTab(null);
+    if (!table) return;
+    setCatFilter('ALL');
+    if (dayFilter !== 'ALL' && dayFilter !== table.play_date) {
+      setDayFilter(table.play_date);
+    }
+    setHighlightTableId(table.id);
+    setTimeout(() => {
+      const el = document.getElementById(`table-card-${table.id}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    notify(`已为您定位到《${table.game_name}》，点击空座即可上车！`, 'success');
+    setTimeout(() => setHighlightTableId(null), 7000);
+  }, [dayFilter]);
 
   const activeFilteredTables = useMemo(
     () => filteredTables.filter(t => !t.is_ended),
@@ -705,6 +730,47 @@ export default function App() {
 
       {/* Main Hall Table Grid */}
       <main className="max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-5 flex-1">
+        {!loading && thuActiveCount > 0 && (dayFilter === 'ALL' || dayFilter === THURSDAY_GUIDE_DATE) && (
+          <div className="mb-5 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 p-3.5 sm:p-4 text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0">
+                <GitBranch className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm sm:text-base font-extrabold text-white">
+                    周四 (12.10) 选桌指南 · 决策树状图
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                    含周四全部 {thuActiveCount} 桌
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  不知道玩哪桌？按「是否喜欢…」选 3~4 步，直达最合你胃口的桌游！
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setGuideModalTab('tree')}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <GitBranch className="w-3.5 h-3.5" />
+                查看树状图
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuideModalTab('quiz')}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                问答快选
+              </button>
+            </div>
+          </div>
+        )}
+
         {loading ? (
           <div className="py-20 text-center text-slate-400 text-sm flex flex-col items-center gap-2">
             <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
@@ -929,6 +995,18 @@ export default function App() {
               'success'
             );
           }}
+        />
+      )}
+
+      {guideModalTab && (
+        <ThursdayGuideModal
+          tables={sortedTables}
+          currentUser={currentUser}
+          initialTab={guideModalTab}
+          onLocateTable={handleLocateFromGuide}
+          onJoinTable={t => handleJoin(t, false)}
+          onClose={() => setGuideModalTab(null)}
+          notify={notify}
         />
       )}
 
