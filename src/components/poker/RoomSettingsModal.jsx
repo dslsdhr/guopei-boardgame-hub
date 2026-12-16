@@ -103,10 +103,10 @@ function Records({ room, log }) {
   const [error,setError] = useState('');
   useEffect(() => {
     let current = true;
-    pokerApi('history').then(result => { if (current) setData(result); })
+    pokerApi(`rooms/${encodeURIComponent(room.roomId)}/history`).then(result => { if (current) setData(result); })
       .catch(err => { if (current) setError(err.message); });
     return () => { current = false; };
-  },[room.version]);
+  }, [room.roomId, room.version]);
   const date = ms => new Date(ms).toLocaleString('zh-CN',{hour12:false});
   if (!log) return <>
     <h3 className="font-bold">本场净变化</h3>
@@ -128,14 +128,14 @@ function Records({ room, log }) {
       </div>)}
     {!!data?.actions.length && data.actions.at(-1).version > 1 && <button className="pk-btn w-full" onClick={async () => {
       try {
-        const next = await pokerApi('history?before=' + data.actions.at(-1).version);
+        const next = await pokerApi(`rooms/${encodeURIComponent(room.roomId)}/history?before=` + data.actions.at(-1).version);
         setData(old => old === data ? {...old,actions:[...old.actions,...next.actions]} : old);
       } catch (err) { setError(err.message); }
     }}>加载更早记录</button>}
   </>;
 }
 
-export default function RoomSettingsModal({ initialTab, room, members, self, submit, busy, onClose, logout, ...props }) {
+export default function RoomSettingsModal({ initialTab, room, members, self, submit, busy, onClose, logout, leaveRoomView, ...props }) {
   const [tab,setTab] = useState(initialTab);
   const { state, conservationCheck, version } = room;
   const seated = state.players.filter(p => p.status !== 'left');
@@ -150,12 +150,17 @@ export default function RoomSettingsModal({ initialTab, room, members, self, sub
         <ManagePlayer key={p.playerId} p={p} allow={state.config.allowRebuy} submit={submit}/>) : '请先添加玩家')}
       {tab === '设置' && <>
         <Config config={state.config} submit={submit} version={version}/>
-        <div className="flex gap-2 border-t border-slate-200 pt-3">
-          <button className="pk-btn flex-1" onClick={logout}><LogOut size={15}/>退出登录</button>
-          <button className="pk-btn pk-red flex-1" disabled={!state.players.length} onClick={async () => {
+        <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-3">
+          <button className="pk-btn" onClick={() => { onClose(); leaveRoomView?.(); }}>返回房间列表</button>
+          <button className="pk-btn" onClick={logout}><LogOut size={15}/>退出登录</button>
+          <button className="pk-btn" disabled={!state.players.length} onClick={async () => {
             const tip = state.street ? '当前手牌尚未结算，所有投入将原路退回。' : '';
-            if (window.confirm(tip + '确定结束场次并归档，开启空白场次？') && await submit('archive')) onClose();
-          }}>结束场次并归档</button>
+            if (window.confirm(tip + '确定归档本场战绩并在本房间重开新场？') && await submit('archive')) onClose();
+          }}>归档并重开本房</button>
+          <button className="pk-btn pk-red" onClick={async () => {
+            const tip = state.street ? '当前手牌尚未结算，所有投入将原路退回。' : '';
+            if (window.confirm(tip + '确定关闭并归档此房间，返回房间列表？') && await submit('closeRoom')) onClose();
+          }}>关闭此房间</button>
         </div>
       </>}
       {(tab === '战绩' || tab === '操作记录') && <Records room={room} log={tab === '操作记录'}/>}

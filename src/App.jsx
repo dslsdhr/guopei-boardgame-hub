@@ -866,7 +866,7 @@ export default function App() {
             notify={notify}
           />
         )}
-        <PokerEntry members={members} currentUser={currentUser}/>
+        <PokerEntry members={members} currentUser={currentUser} ensureLoggedIn={ensureLoggedIn} />
       </main>
 
       {/* Bottom Floating Create Table & Inventory Action Bar */}

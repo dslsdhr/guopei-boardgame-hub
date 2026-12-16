@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Spade } from 'lucide-react';
-import { requestId } from './usePokerRoom';
 
 const endpoint = '/api/admin/poker/config';
 
@@ -51,10 +50,20 @@ export default function PokerAdminCard({ apiAdmin, showNotice }) {
             update({newPassword:password},'工具密码已更新，旧设备已注销');
         }}>修改工具密码</button>
     </div>
-    <button className="text-rose-700 font-bold py-2 cursor-pointer" onClick={() => {
-      if (window.confirm('结束场次并归档？本手未结算的投入将原路退回，保留房间设置。'))
-        update({archive:true,requestId:requestId(),expectedVersion:config.version},'当前场次已归档，筹码台已重置');
-    }}>归档并重置房间</button>
+    <div className="flex items-center justify-between gap-2 pt-1">
+      <span className="text-slate-600">当前活跃房间：<b>{config?.activeRooms ?? 0}</b> 个</span>
+      <button
+        disabled={!config?.activeRooms}
+        className="text-rose-700 font-bold py-1.5 cursor-pointer disabled:opacity-40"
+        onClick={() => {
+          if (window.confirm('确定归档并关闭全部活跃德州房间？未结算投入将原路退回。')) {
+            update({ archiveAll: true }, '已归档并关闭全部活跃房间');
+          }
+        }}
+      >
+        归档并清空全部房间
+      </button>
+    </div>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
   </fieldset>;
 }
