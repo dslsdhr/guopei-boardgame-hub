@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import PokerAdminCard from './poker/PokerAdminCard';
 import {
   X,
   ShieldCheck,
@@ -925,6 +926,7 @@ export default function AdminModal({
                   </button>
                 </div>
               </div>
+              <PokerAdminCard apiAdmin={apiAdmin} showNotice={showNotice}/>
             </div>
           )}
         </div>

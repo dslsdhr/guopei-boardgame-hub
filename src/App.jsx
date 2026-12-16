@@ -20,6 +20,7 @@ import TableCard from './components/TableCard';
 import CreateTableModal from './components/CreateTableModal';
 import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
+import PokerEntry from './components/poker/PokerEntry';
 import InventoryModal from './components/InventoryModal';
 import ShareTableModal, { computeTableShareVersion } from './components/ShareTableModal';
 import RescheduleModal from './components/RescheduleModal';
@@ -865,6 +866,7 @@ export default function App() {
             notify={notify}
           />
         )}
+        <PokerEntry members={members} currentUser={currentUser}/>
       </main>
 
       {/* Bottom Floating Create Table & Inventory Action Bar */}

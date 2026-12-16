@@ -1,0 +1,49 @@
+@reference "../../index.css";
+body:has(dialog.poker[open]) { overflow: hidden; }
+
+.poker {
+  font-size: 14px;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
+.poker button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.poker button:disabled { cursor: default; opacity: .45; }
+.poker button:not(:disabled):active { filter: brightness(.9); }
+.poker :focus-visible { outline: 3px solid #0d9488; outline-offset: -3px; }
+.poker input:not([type=checkbox]), .poker select {
+  @apply min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900;
+  min-height: 44px;
+}
+.poker input[type=checkbox] { @apply size-4 accent-emerald-700; }
+.poker .pk-btn, .poker .pk-icon {
+  @apply inline-flex items-center justify-center gap-1.5 font-semibold rounded-xl;
+  min-height: 44px;
+}
+.poker .pk-icon { min-width: 44px; }
+.poker .pk-btn { @apply bg-slate-100 px-3 text-slate-800; }
+.poker .pk-primary { @apply bg-emerald-800 text-white; }
+.poker .pk-dark { @apply bg-slate-900 text-white; }
+.poker .pk-red { @apply bg-rose-50 text-rose-800; }
+.poker .pk-gold { @apply bg-amber-100 text-amber-950; }
+.poker .pk-selected { @apply bg-emerald-50 text-emerald-900 ring-2 ring-inset ring-emerald-700; }
+.poker .pk-label { @apply grid gap-1 text-xs font-semibold text-slate-600; }
+.poker .pk-check { @apply flex gap-2 items-center min-h-11 cursor-pointer; }
+.poker .pk-card { @apply rounded-2xl border border-slate-200 bg-white p-3; }
+.poker .pk-scroll { @apply flex items-center gap-2 overflow-x-auto; scrollbar-width: thin; }
+.poker .pk-scroll > button { flex-shrink: 0; }
+.poker .pk-row {
+  display:grid;
+  grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr));
+  align-items:center;
+  gap:4px;
+  text-align:right;
+}
+.poker .pk-row > :first-child { text-align:left; }
+.poker .pk-footer { padding-bottom:max(.75rem,env(safe-area-inset-bottom)); }
+@media (min-height: 670px) and (max-width: 767px) {
+  .poker .pk-footer { position:sticky; bottom:0; }
+}

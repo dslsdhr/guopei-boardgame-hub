@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { handlePokerRequest } from './poker/routes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -449,6 +450,9 @@ const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = urlObj.pathname;
+    if (pathname.startsWith('/api/poker/') || pathname.startsWith('/api/admin/poker/')) {
+      return handlePokerRequest(req, res, db, verifyAdminReq);
+    }
 
     // SSE Stream
     if (req.method === 'GET' && pathname === '/api/events') {
