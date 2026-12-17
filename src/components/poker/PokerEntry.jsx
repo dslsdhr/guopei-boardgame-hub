@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Spade, Lock } from 'lucide-react';
+import { Wand2 } from 'lucide-react';
 
 const PokerRoom = lazy(() => import('./PokerRoom'));
 
@@ -34,7 +34,7 @@ export default function PokerEntry({ members, currentUser, ensureLoggedIn }) {
     return () => window.removeEventListener('hashchange', change);
   }, [currentUser, ensureLoggedIn]);
 
-  // Once the user finishes logging into the main site after clicking PokerEntry, open immediately
+  // Once the user finishes logging into the main site after clicking entry, open immediately
   useEffect(() => {
     if (pendingOpen && currentUser) {
       setPendingOpen(false);
@@ -60,18 +60,25 @@ export default function PokerEntry({ members, currentUser, ensureLoggedIn }) {
   }
 
   return (
-    <div className="pt-5 pb-24 text-center">
+    <>
       <button
         type="button"
-        className="inline-flex min-h-11 items-center gap-1.5 px-4 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+        title="妙妙工具"
+        aria-label="妙妙工具"
+        className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/35 text-xs font-bold text-amber-200 cursor-pointer transition-colors shrink-0"
         onClick={handleOpenClick}
       >
-        <Spade size={14} />
-        德州筹码台
-        <Lock size={12} />
+        <Wand2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+        <span>妙妙工具</span>
       </button>
       {open && currentUser && (
-        <Suspense fallback={<p className="text-xs text-slate-500">正在打开筹码台…</p>}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs text-white text-xs font-semibold">
+              正在打开妙妙工具…
+            </div>
+          }
+        >
           <PokerRoom
             members={members}
             currentUser={currentUser}
@@ -80,6 +87,6 @@ export default function PokerEntry({ members, currentUser, ensureLoggedIn }) {
           />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }

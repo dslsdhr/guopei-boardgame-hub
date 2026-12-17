@@ -3,7 +3,22 @@ import { applyAction, assertChipConservation, createRoom, streets } from './engi
 import { computePots, splitPot, requirePoker as check } from './pots.mjs';
 import { evaluateSevenCards, ranks, rankOf } from './evaluator.mjs';
 
+export const REVIVE_AMOUNT = 500;
 export const botStyles = { tight:'紧凶', loose:'松凶', balanced:'稳健', caller:'跟注站' };
+
+export function generationLabel(reviveCount) {
+  const gen = (reviveCount || 0) + 1;
+  if (gen < 2) return '';
+  const digits = ['零','一','二','三','四','五','六','七','八','九'];
+  if (gen <= 10) return (gen === 10 ? '十' : digits[gen]) + '世';
+  if (gen < 20) return '十' + digits[gen % 10] + '世';
+  if (gen < 100) {
+    const tens = Math.floor(gen / 10);
+    const ones = gen % 10;
+    return digits[tens] + '十' + (ones ? digits[ones] : '') + '世';
+  }
+  return gen + '世';
+}
 const live = p => p.inHand && !p.folded;
 const canAct = p => live(p) && !p.allIn;
 const byId = (s,id) => s.players.find(p => p.playerId === id);
@@ -136,11 +151,14 @@ function advance(s, afterId) {
 
 function start(before, ctx) {
   const ready = structuredClone(before);
+  const revivedBots = [];
   for (const p of ready.players) {
     Object.assign(p, { revealed:false, holeCards:[], folded:false, lastAction:'' });
     if (ready.config.allowRebuy && p.isBot && p.status === 'active' && !p.stack) {
-      p.stack = ready.config.initial;
-      p.totalRebuy += p.stack;
+      p.stack = REVIVE_AMOUNT;
+      p.totalRebuy += REVIVE_AMOUNT;
+      p.reviveCount = (p.reviveCount || 0) + 1;
+      revivedBots.push(`${p.name}（${generationLabel(p.reviveCount)}）`);
     }
   }
   // 与筹码台共用候场入座、庄盲轮转、短盲注扣款。
@@ -153,7 +171,8 @@ function start(before, ctx) {
   }
   s.currentBet = s.config.bigBlind;
   s.pendingToAct = ids(s.players.filter(canAct));
-  return { state:s, message:message + advance(s,s.bbId) };
+  const reviveNote = revivedBots.length ? ' · 复活 ' + revivedBots.join('、') : '';
+  return { state:s, message:message + reviveNote + advance(s,s.bbId) };
 }
 
 function move(s, p, type, target) {
@@ -207,7 +226,7 @@ function add(before, bot, data, ctx) {
     while (before.players.some(p => p.name === name)) name = base + suffix++;
   } else check(data.name === undefined || data.name === name,'只能本人入座',403);
   const result = applyAction(before,'add',{ name },ctx);
-  Object.assign(result.state.players.at(-1), { isBot:bot, style, holeCards:[], revealed:false, lastAction:'' });
+  Object.assign(result.state.players.at(-1), { isBot:bot, style, holeCards:[], revealed:false, lastAction:'', reviveCount:0 });
   return result;
 }
 
@@ -245,9 +264,18 @@ export function applyOnlineAction(before, type, data, ctx) {
     return applyAction(s,'leave',{ playerId:targetId },ctx);
   }
   if (type === 'rebuy') {
-    check(self || owner,'只能为自己补码',403);
-    check(!p.inHand,'本手结束后可补码');
-    return applyAction(s,type,{ playerId:targetId, amount:data.amount ?? s.config.initial },ctx);
+    check(s.config.allowRebuy,'本场未开启复活补码');
+    check(self || owner,'只能为自己复活补码',403);
+    check(!p.inHand,'本手结束后可复活补码');
+    check(p.status !== 'waiting','候场玩家开手时会自动发放筹码');
+    check(p.stack === 0,'仅出局清零后可复活补充 500 筹码');
+    check(data.amount === undefined || data.amount === REVIVE_AMOUNT,'出局后仅可固定复活补充 500 筹码');
+    p.stack += REVIVE_AMOUNT;
+    p.totalRebuy += REVIVE_AMOUNT;
+    p.reviveCount = (p.reviveCount || 0) + 1;
+    if (p.status === 'away') p.status = 'active';
+    assertChipConservation(s);
+    return { state:s, message:`${p.name} 复活补充 +${REVIVE_AMOUNT}（${generationLabel(p.reviveCount)}）` };
   }
   if (['away','resume','leave'].includes(type)) {
     check(self,'仅可管理本人座位',403);

@@ -14,7 +14,8 @@ import {
   Trophy,
   Undo2,
   UserPlus,
-  Users
+  Users,
+  Wand2
 } from 'lucide-react';
 import usePokerRoom from './usePokerRoom';
 import ActionPanel from './ActionPanel';
@@ -22,20 +23,21 @@ import OnlinePokerTable from './OnlinePokerTable';
 import SettlementModal from './SettlementModal';
 import RoomSettingsModal from './RoomSettingsModal';
 import { Dialog, ErrorMessage, Notice } from './Controls';
+import { GenBadge } from './genBadge';
 import './poker.css';
 
 function Login({ api, currentUser, onClose }) {
   const [password, setPassword] = useState('');
   const { session, login, error, busy, status } = api;
   return (
-    <Dialog title="德州筹码台" onClose={onClose} error={error} clear={() => api.setError('')}>
+    <Dialog title="妙妙工具" onClose={onClose} error={error} clear={() => api.setError('')}>
       <div className="p-5 space-y-4">
         {!session ? (
           <div className="text-center py-4 text-slate-500">
-            {error ? <button className="pk-btn" onClick={status}>重新连接</button> : '正在连接筹码台…'}
+            {error ? <button className="pk-btn" onClick={status}>重新连接</button> : '正在连接妙妙工具…'}
           </div>
         ) : !session.enabled ? (
-          <p className="text-center py-3 text-slate-600">社长已暂停使用筹码台。</p>
+          <p className="text-center py-3 text-slate-600">社长已暂停使用妙妙工具。</p>
         ) : (
           <form
             className="space-y-4"
@@ -51,7 +53,7 @@ function Login({ api, currentUser, onClose }) {
               </strong>
             </div>
             <label className="pk-label">
-              工具密码
+              访问口令
               <input
                 required
                 autoFocus
@@ -59,17 +61,17 @@ function Login({ api, currentUser, onClose }) {
                 type="password"
                 maxLength={128}
                 value={password}
-                placeholder="请输入筹码台密码"
+                placeholder="请输入工具口令"
                 onChange={e => setPassword(e.target.value)}
               />
             </label>
             <button className="pk-btn pk-primary w-full" disabled={busy || !password}>
               <Lock size={16} />
-              {busy ? '验证中…' : '解锁进入房间列表'}
+              {busy ? '验证中…' : '解锁进入'}
             </button>
           </form>
         )}
-        <Notice />
+        <p className="text-center text-xs leading-5 text-slate-500">社团内部小工具 · 仅限内部娱乐使用</p>
       </div>
     </Dialog>
   );
@@ -175,7 +177,7 @@ function CreateRoomModal({ defaultRoomName, selfName, busy, error, clear, onCrea
           </label>}
           <label className="pk-check text-xs">
             <input type="checkbox" checked={allowRebuy} onChange={e => setAllowRebuy(e.target.checked)} />
-            {mode === 'online' ? '允许手间免费补码，AI 清零后自动补码' : '允许随时免费补码'}
+            {mode === 'online' ? '允许出局清零后复活补 500（获二世/三世金标，AI 自动复活）' : '允许随时免费补码'}
           </label>
         </div>
 
@@ -197,15 +199,15 @@ function RoomLobby({ api, currentUser, onClose }) {
   const fmtDate = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
 
   return (
-    <Dialog full title="德州筹码台 · 房间列表" onClose={onClose}>
+    <Dialog full title="妙妙工具 · 房间列表" onClose={onClose}>
       <div className="mx-auto min-h-full max-w-3xl flex flex-col">
         <header className="flex items-center justify-between gap-2 px-2 py-1 sm:px-4">
           <button className="pk-icon" aria-label="返回主大厅" onClick={onClose}>
             <ArrowLeft size={20} />
           </button>
-          <h1 className="font-bold flex items-center gap-1 shrink-0">
-            <Spade size={17} fill="currentColor" />
-            德州筹码台
+          <h1 className="font-bold flex items-center gap-1.5 shrink-0">
+            <Wand2 size={17} className="text-amber-600" />
+            妙妙工具
           </h1>
           <span className="ml-auto truncate text-xs text-slate-600">{currentUser.name}</span>
           <span className={'flex items-center gap-1 shrink-0 text-xs ' + (online ? 'text-emerald-800' : 'text-amber-800')}>
@@ -376,8 +378,12 @@ function RoomLobby({ api, currentUser, onClose }) {
                   </summary>
                   <div className="mt-2 border-t border-slate-100 pt-2 space-y-1">
                     {s.players.map(p => (
-                      <div key={p.playerId} className="flex justify-between">
-                        <span>{p.name}（初始 {p.initial} / 补码 {p.totalRebuy}）</span>
+                      <div key={p.playerId} className="flex justify-between items-center gap-2">
+                        <span className="inline-flex items-center gap-1 flex-wrap">
+                          <span>{p.name}</span>
+                          <GenBadge count={p.reviveCount} size="xs" />
+                          <span>（初始 {p.initial} / 补码 {p.totalRebuy}）</span>
+                        </span>
                         <b className={p.net > 0 ? 'text-emerald-700' : 'text-slate-700'}>
                           剩 {p.chips}（{p.net > 0 ? '+' : ''}{p.net}）
                         </b>
@@ -684,7 +690,7 @@ function PokerSession({ members, currentUser, initialRoomId = '', onClose }) {
   }
   if (!api.room) {
     return (
-      <Dialog full title="德州筹码台" onClose={onClose}>
+      <Dialog full title="妙妙工具" onClose={onClose}>
         <div className="min-h-full flex flex-col items-center justify-center gap-3 p-6 text-slate-600 text-sm">
           <span>正在进入房间…</span>
           <button className="pk-btn" onClick={api.leaveRoomView}>返回房间列表</button>

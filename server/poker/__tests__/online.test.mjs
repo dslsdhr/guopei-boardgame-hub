@@ -293,3 +293,123 @@ test('1 真人 + 2 AI 连打三手，SSE 唤醒、连续调度、无死锁和筹
   }
   assert.ok(db.prepare("SELECT COUNT(*) AS n FROM poker_actions WHERE actor LIKE 'AI·%'").get().n >= 6);
 });
+
+test('快速比牌器与完整比牌器 500 组随机 7 张牌得分完全一致', async () => {
+  const { evaluateSevenCards, fastScoreSeven, cardToInt, ranks } = await import('../evaluator.mjs');
+  const deck = [...ranks].flatMap(r => [...'shdc'].map(s => r + s));
+  for (let i = 0; i < 500; i++) {
+    const copy = [...deck];
+    const hand = [];
+    for (let k = 0; k < 7; k++) {
+      const idx = Math.floor(Math.random() * copy.length);
+      hand.push(copy.splice(idx, 1)[0]);
+    }
+    const slow = evaluateSevenCards(hand).score;
+    const fast = fastScoreSeven(hand.map(cardToInt));
+    assert.equal(fast, slow, `mismatch for ${hand.join(' ')}`);
+  }
+});
+
+test('线上模式仅出局清零后可复活补充 500，复活累计二世/三世且 AI 复活同样递增', async t => {
+  const { generationLabel } = await import('../onlineEngine.mjs');
+  assert.equal(generationLabel(0), '');
+  assert.equal(generationLabel(1), '二世');
+  assert.equal(generationLabel(2), '三世');
+  assert.equal(generationLabel(9), '十世');
+  assert.equal(generationLabel(10), '十一世');
+  assert.equal(generationLabel(19), '二十世');
+
+  const { state, db, roomId, act, raw, play } = table(t, [500, 500]);
+  const aId = state().players[0].playerId;
+  // 存活时禁止补码
+  assert.throws(() => act('A', 'rebuy', { playerId: aId, amount: 500 }), { status: 400 });
+  // 构造一局 A 全下输给 B，让 A 出局清零
+  act('A', 'start');
+  const snap = raw();
+  snap.players[0].holeCards = ['2c', '7d'];
+  snap.players[1].holeCards = ['As', 'Ah'];
+  snap.deck = ['3h', '4s', '9c', 'Jd', 'Kh', ...snap.deck.filter(c => !['2c','7d','As','Ah','3h','4s','9c','Jd','Kh'].includes(c))];
+  // pop() pulls from end of deck, so put our controlled 5 board cards at the end
+  const controlled = ['3h', '4s', '9c', 'Jd', 'Kh'];
+  snap.deck = [...snap.deck.filter(c => !controlled.includes(c)), ...controlled];
+  db.prepare('UPDATE poker_rooms SET state_json=? WHERE room_id=?').run(JSON.stringify(snap), roomId);
+  play('allIn');
+  play('call');
+  assert.equal(state().players[0].stack, 0);
+  // 禁止补非 500 金额
+  assert.throws(() => act('A', 'rebuy', { playerId: aId, amount: 300 }), { status: 400 });
+  // 正确复活补 500 -> 二世
+  act('A', 'rebuy', { playerId: aId, amount: 500 });
+  assert.equal(state().players[0].stack, 500);
+  assert.equal(state().players[0].reviveCount, 1);
+  // 复活后又有筹码，不能再次补码
+  assert.throws(() => act('A', 'rebuy', { playerId: aId, amount: 500 }), { status: 400 });
+  // 再输一次并复活 -> 三世
+  act('A', 'start');
+  const snap2 = raw();
+  snap2.players[0].holeCards = ['2c', '7d'];
+  snap2.players[1].holeCards = ['As', 'Ah'];
+  snap2.deck = [...snap2.deck.filter(c => !['2c','7d','As','Ah',...controlled].includes(c)), ...controlled];
+  db.prepare('UPDATE poker_rooms SET state_json=? WHERE room_id=?').run(JSON.stringify(snap2), roomId);
+  play('allIn');
+  play('call');
+  assert.equal(state().players[0].stack, 0);
+  act('A', 'rebuy', { playerId: aId });
+  assert.equal(state().players[0].stack, 500);
+  assert.equal(state().players[0].reviveCount, 2);
+});
+
+test('AI 除全下外 100% 整 10 下注，且对垃圾牌/公共对有基本牌理判断', async () => {
+  const { decideBotAction } = await import('../bot.mjs');
+  const styles = ['tight', 'loose', 'balanced', 'caller'];
+  const makeState = (botCards, board, currentBet, botStreetBet, potOther, stack = 500, style = 'balanced') => {
+    const bot = { playerId: 'b1', name: 'AI', isBot: true, style, status: 'active', inHand: true, folded: false, allIn: false, stack, streetBet: botStreetBet, handBet: botStreetBet + 20, holeCards: botCards };
+    const opp = { playerId: 'p1', name: 'P1', isBot: false, status: 'active', inHand: true, folded: false, allIn: false, stack: 500, streetBet: currentBet, handBet: potOther, holeCards: ['??', '??'] };
+    return {
+      state: {
+        config: { initial: 500, smallBlind: 5, bigBlind: 10, autoBlind: true, allowRebuy: true },
+        dealerId: 'p1', sbId: 'p1', bbId: 'b1',
+        street: board.length === 0 ? '翻牌前' : board.length === 3 ? '翻牌' : board.length === 4 ? '转牌' : '河牌',
+        communityCards: board,
+        currentBet,
+        minRaiseDelta: Math.max(10, currentBet),
+        raiseLocked: [],
+        currentActorId: 'b1',
+        players: [opp, bot]
+      },
+      bot
+    };
+  };
+
+  // 1) 120 轮多风格多街抽样：所有非 allIn 的 bet 目标必须严格为 10 的倍数
+  const boards = [[], ['Qd', '8s', '3c'], ['Qd', '8s', '3c', 'Kh'], ['Qd', '8s', '3c', 'Kh', '2s']];
+  const sampleHands = [['As', 'Ah'], ['Ks', 'Qs'], ['Js', 'Ts'], ['9h', '9d'], ['Ac', '5c'], ['8d', '7d']];
+  let betCount = 0;
+  for (let i = 0; i < 120; i++) {
+    const style = styles[i % 4];
+    const board = boards[i % 4];
+    const hole = sampleHands[i % sampleHands.length];
+    const curBet = board.length === 0 ? (i % 3 === 0 ? 10 : 30) : (i % 2 === 0 ? 0 : 40);
+    const { state, bot } = makeState(hole, board, curBet, board.length === 0 ? 10 : 0, 57 + (i % 13) * 7, 480, style);
+    const move = decideBotAction(state, bot);
+    if (move.type === 'bet') {
+      betCount++;
+      assert.equal(move.payload.target % 10, 0, `AI bet ${move.payload.target} is not a multiple of 10`);
+    }
+  }
+  assert.ok(betCount > 15, 'AI should make value/semi-bluff bets regularly');
+
+  // 2) 翻牌前 72o 面对大加注应弃牌
+  for (const style of styles) {
+    const { state, bot } = makeState(['7c', '2d'], [], 50, 10, 50, 500, style);
+    const move = decideBotAction(state, bot);
+    assert.equal(move.type, 'fold', `${style} should fold 72o facing 5x raise`);
+  }
+
+  // 3) 河牌仅公共牌对子（8♥5♠ on Q♣J♠A♦9♣9♥）面对大额下注应弃牌
+  for (const style of styles) {
+    const { state, bot } = makeState(['8h', '5s'], ['Qc', 'Js', 'Ad', '9c', '9h'], 200, 0, 260, 400, style);
+    const move = decideBotAction(state, bot);
+    assert.equal(move.type, 'fold', `${style} should fold board-pair air facing 200 river bet`);
+  }
+});

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, LogOut } from 'lucide-react';
+import { CheckCircle2, LogOut, Sparkles } from 'lucide-react';
 import { Dialog } from './Controls';
 import { pokerApi } from './usePokerRoom';
+import { GenBadge, generationLabel } from './genBadge';
 
 function AddPlayer({ members, state, submit, self }) {
   const [name,setName] = useState('');
@@ -69,7 +70,7 @@ function Config({ config, submit, version, online }) {
         className={'pk-btn ' + (+form.smallBlind === smallBlind && +form.bigBlind === bigBlind ? 'pk-selected' : '')}
         onClick={() => update({smallBlind,bigBlind})}>{smallBlind} / {bigBlind}</button>)}
     </div>
-    {Object.entries(online ? {allowRebuy:'允许手间补码，AI 清零后自动补码'} :
+    {Object.entries(online ? {allowRebuy:'允许出局清零后复活补 500（获二世/三世金标，AI 自动复活）'} :
       {autoBlind:'开手自动扣盲注',allowRebuy:'允许随时免费补码'}).map(([k,label]) =>
       <label key={k} className="pk-check"><input type="checkbox" checked={form[k]}
         onChange={e => update({[k]:e.target.checked})}/>{label}</label>)}
@@ -84,20 +85,35 @@ function Config({ config, submit, version, online }) {
   </div>;
 }
 
-function ManagePlayer({ p, allow, submit, online, owner, self, initial }) {
-  const [amount,setAmount] = useState(online ? String(initial) : '500');
+function ManagePlayer({ p, allow, submit, online, owner, self }) {
+  const [amount,setAmount] = useState('500');
   const send = (type,data) => submit(type,{playerId:p.playerId,...data});
   const waiting = p.status === 'waiting';
   const resume = p.status === 'away' || p.leaveAfterHand;
+  const canOnlineRevive = online && !waiting && allow && !p.inHand && p.stack === 0 && (owner || self === p.name);
+  const nextGen = generationLabel((p.reviveCount || 0) + 1);
   return <details className="pk-card">
-    <summary className="cursor-pointer py-1.5 font-semibold">{p.name} · {waiting ? '候场' : '剩余 ' + p.stack}
-      {p.leaveAfterHand ? ' · 本手后离场' : p.status === 'away' ? ' · 暂离' : ''}</summary>
-    {!waiting && allow && (!online || (!p.inHand && (owner || self === p.name))) && <div className="flex gap-2 mt-2">
+    <summary className="cursor-pointer py-1.5 font-semibold flex items-center gap-1.5 flex-wrap">
+      <span>{p.name}</span>
+      <GenBadge count={p.reviveCount} size="xs" />
+      <span className="text-slate-600 font-normal">
+        · {waiting ? '候场' : '剩余 ' + p.stack}
+        {p.leaveAfterHand ? ' · 本手后离场' : p.status === 'away' ? ' · 暂离' : ''}
+      </span>
+    </summary>
+    {!online && !waiting && allow && <div className="flex gap-2 mt-2">
       <input className="flex-1 w-0" aria-label="补充筹码数量" inputMode="numeric" value={amount}
         onChange={e => { if (/^\d*$/.test(e.target.value)) setAmount(e.target.value); }}/>
       <button className="pk-btn pk-primary" disabled={+amount <= 0} onClick={() => send('rebuy',{amount:+amount})}>补充筹码</button>
     </div>}
-    {online && p.inHand && allow && (owner || self === p.name) && <p className="text-xs text-slate-600">本手结束后可补码</p>}
+    {canOnlineRevive && <button className="pk-btn w-full mt-2 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 !text-amber-950 font-black"
+      onClick={() => send('rebuy',{amount:500})}>
+      <Sparkles size={15}/>复活补充 500（成为{nextGen}）
+    </button>}
+    {online && !waiting && allow && (owner || self === p.name) && p.stack > 0 && (
+      <p className="text-xs text-slate-500 mt-1.5">仅筹码归零出局后可复活补充 500（复活后获得二世/三世金标）</p>
+    )}
+    {online && p.inHand && allow && (owner || self === p.name) && p.stack === 0 && <p className="text-xs text-slate-600 mt-1.5">本手结束后若出局可复活补充 500</p>}
     {online && p.isBot && owner && !p.leaveAfterHand && <button className="pk-btn pk-red w-full mt-2"
       onClick={() => send('removeBot')}>{p.inHand ? '本手后移出 AI' : '移出 AI'}</button>}
     {(!online || (!p.isBot && self === p.name)) && <div className="flex gap-2 mt-2">
@@ -114,7 +130,11 @@ function Scores({ rows }) {
   return <div className="text-xs">
     <div className="pk-row text-slate-500 py-2"><span>玩家 / 初始</span><span>累计补码</span><span>剩余筹码</span><span>净变化</span></div>
     {rows.map(p => <div key={p.playerId} className="pk-row border-t border-slate-100 py-2">
-      <span>{p.name} / {p.initial}</span><span>{p.totalRebuy}</span><b>{p.chips}</b>
+      <span className="inline-flex items-center gap-1 flex-wrap">
+        <span>{p.name}</span>
+        <GenBadge count={p.reviveCount} size="xs" />
+        <span className="text-slate-500">/ {p.initial}</span>
+      </span><span>{p.totalRebuy}</span><b>{p.chips}</b>
       <b className={p.net > 0 ? 'text-emerald-700' : 'text-slate-700'}>{p.net > 0 ? '+' : ''}{p.net}</b>
     </div>)}
   </div>;
@@ -173,7 +193,7 @@ export default function RoomSettingsModal({ initialTab, room, members, self, sub
       {!online && tab === '加人' && <AddPlayer {...{members,state,submit,self}}/>}
       {online && owner && tab === '添加 AI' && <AddBot {...{state,submit}} count={seated.length}/>}
       {tab === '玩家' && (seated.length ? seated.map(p =>
-        <ManagePlayer key={p.playerId} p={p} allow={state.config.allowRebuy} initial={state.config.initial}
+        <ManagePlayer key={p.playerId} p={p} allow={state.config.allowRebuy}
           {...{submit,online,owner,self}}/>) : '请先添加玩家')}
       {tab === '设置' && <>
         {online && (!owner || state.street)

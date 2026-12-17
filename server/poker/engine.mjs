@@ -193,7 +193,7 @@ export function standings(s) {
   return s.players.map(p => {
     const chips = p.status === 'left' ? p.finalChips : p.stack;
     return { playerId:p.playerId, name:p.name, initial:p.initial, totalRebuy:p.totalRebuy,
-      chips, net:chips - p.initial - p.totalRebuy };
+      reviveCount:p.reviveCount || 0, chips, net:chips - p.initial - p.totalRebuy };
   });
 }
 

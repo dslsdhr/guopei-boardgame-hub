@@ -516,36 +516,39 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-100 pb-24">
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-md">
-        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="hidden sm:flex w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5 text-emerald-400" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
-                国培桌游社 · 游戏组局大厅
+              <h1 className="text-[13px] sm:text-base font-extrabold tracking-tight truncate">
+                <span className="sm:hidden">国培桌游社</span>
+                <span className="hidden sm:inline">国培桌游社 · 游戏组局大厅</span>
               </h1>
-              <div className="text-[11px] text-slate-400 truncate">
-                已入库 {games.filter(g => g.is_available).length} 款桌游 · 麻将牌 {mahjongConfig.clubStock} 副
+              <div className="text-[10px] sm:text-[11px] text-slate-400 truncate">
+                已入库 {games.filter(g => g.is_available).length} 款<span className="hidden sm:inline">桌游 · 麻将牌 {mahjongConfig.clubStock} 副</span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               onClick={() => setShowInventoryModal(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer"
+              title="桌游库"
+              aria-label="桌游库"
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer"
             >
               <Package className="w-3.5 h-3.5 shrink-0" />
-              <span>桌游库</span>
-              <span className="hidden sm:inline text-[10px] px-1.5 rounded-full bg-emerald-600/40 text-emerald-200">
+              <span className="hidden sm:inline">桌游库</span>
+              <span className="hidden md:inline text-[10px] px-1.5 rounded-full bg-emerald-600/40 text-emerald-200">
                 {games.filter(g => g.is_available).length}
               </span>
             </button>
 
             <a
               href="#club-forum"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
             >
               <MessageSquare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span className="hidden sm:inline">交流区</span>
@@ -558,7 +561,7 @@ export default function App() {
 
             <button
               onClick={() => setShowLoginModal(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer max-w-[165px] transition-colors ${
+              className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer max-w-[125px] sm:max-w-[165px] transition-colors ${
                 currentUser
                   ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white shadow-xs'
@@ -577,11 +580,13 @@ export default function App() {
               )}
             </button>
 
+            <PokerEntry members={members} currentUser={currentUser} ensureLoggedIn={ensureLoggedIn} />
+
             <button
               onClick={() => setShowAdminModal(true)}
               title="社长管理后台"
               aria-label="社长管理后台"
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                 adminToken
                   ? 'bg-amber-500 text-slate-950 border-amber-400'
                   : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
@@ -866,7 +871,6 @@ export default function App() {
             notify={notify}
           />
         )}
-        <PokerEntry members={members} currentUser={currentUser} ensureLoggedIn={ensureLoggedIn} />
       </main>
 
       {/* Bottom Floating Create Table & Inventory Action Bar */}
