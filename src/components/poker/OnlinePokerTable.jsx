@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, ChevronLeft, Coins, Eye, EyeOff, Plus, Settings2, Sparkles, Trophy } from 'lucide-react';
+import { Bot, ChevronLeft, Coins, Eye, EyeOff, LogOut, Plus, Settings2, Sparkles, Trophy } from 'lucide-react';
 import { Dialog, ErrorMessage } from './Controls';
 import RoomSettingsModal, { styles } from './RoomSettingsModal';
 import PlayingCard from './PlayingCard';
@@ -600,28 +600,66 @@ export default function OnlinePokerTable({ api, currentUser, onClose }) {
     setError('');
     setModal(tab);
   };
+  const handleLeaveTable = () => {
+    if (!me || busy) return;
+    if (me.leaveAfterHand) {
+      submit('resume', { playerId: me.playerId });
+      return;
+    }
+    const promptMsg = !me.inHand
+      ? `确定主动退出当前牌桌吗？剩余筹码 ${me.stack} 将封存记入本场战绩（之后仍可随时一键重新入座）。`
+      : me.allIn
+      ? '你本手已全下，退桌将在本手结算后自动生效（赢取的筹码会一并封存）。确定本手后退桌吗？'
+      : !me.folded
+      ? `确定立即弃牌并退出当前牌桌吗？已投入底池的筹码不退回，剩余筹码 ${me.stack} 将在本手结束后封存。`
+      : `你本手已弃牌，确定在本手结束后自动退桌并封存剩余筹码 ${me.stack} 吗？`;
+    if (window.confirm(promptMsg)) {
+      submit('leave', { playerId: me.playerId });
+    }
+  };
   const displayPot = lastResult ? lastResult.pots.reduce((n, p) => n + p.amount, 0) : pot;
 
   return (
     <Dialog full title={roomName} onClose={onClose}>
       <div className="mx-auto flex h-dvh max-w-5xl flex-col bg-[#0b1f1a]">
         {/* Top bar */}
-        <header className="flex items-center gap-2 px-2 sm:px-4 py-1 shrink-0 bg-[#081713] text-white border-b border-white/10">
+        <header className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-1 shrink-0 bg-[#081713] text-white border-b border-white/10">
           <button className="pk-btn !px-1.5 !bg-transparent !text-emerald-100 shrink-0" onClick={leaveRoomView}>
             <ChevronLeft size={17} />
             房间
           </button>
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-bold text-sm sm:text-base">{roomName}</h1>
-            <div className="text-[11px] text-emerald-300/90 font-semibold">
+            <div className="text-[11px] text-emerald-300/90 font-semibold truncate">
               #{code} · 线上发牌 · 盲注 {config.smallBlind}/{config.bigBlind}
             </div>
           </div>
-          <span className={'text-xs shrink-0 ' + (online ? 'text-emerald-300' : 'text-amber-300')}>
-            {online ? '已同步' : '重连中'}
+          <span
+            title={online ? '实时已同步' : '重连中'}
+            className={'inline-flex items-center gap-1 text-xs shrink-0 ' + (online ? 'text-emerald-300' : 'text-amber-300')}
+          >
+            <i className="size-2 rounded-full bg-current" />
+            <span className="hidden sm:inline">{online ? '已同步' : '重连中'}</span>
           </span>
+          {me && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleLeaveTable}
+              title={me.leaveAfterHand ? '取消本手后退桌' : '主动退桌并封存筹码'}
+              className={
+                'pk-btn !px-2 sm:!px-2.5 text-xs shrink-0 ' +
+                (me.leaveAfterHand
+                  ? '!bg-amber-400/20 hover:!bg-amber-400/30 border border-amber-300/45 !text-amber-200'
+                  : '!bg-rose-500/18 hover:!bg-rose-500/28 border border-rose-400/35 !text-rose-200')
+              }
+            >
+              <LogOut size={14} />
+              <span>{me.leaveAfterHand ? '取消退桌' : '退桌'}</span>
+            </button>
+          )}
           <button
-            className="pk-btn !px-2.5 !bg-white/10 hover:!bg-white/15 !text-white shrink-0"
+            className="pk-btn !px-2 sm:!px-2.5 !bg-white/10 hover:!bg-white/15 !text-white shrink-0"
             onClick={() => open('设置')}
           >
             <Settings2 size={16} />

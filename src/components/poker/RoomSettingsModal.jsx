@@ -120,8 +120,13 @@ function ManagePlayer({ p, allow, submit, online, owner, self }) {
       {!waiting && <button className="pk-btn flex-1" onClick={() => send(resume ? 'resume' : 'away')}>
         {resume ? '恢复上桌' : p.inHand ? '下手暂离' : '暂离'}</button>}
       {!p.leaveAfterHand && <button className="pk-btn pk-red flex-1" onClick={() => {
-        if (window.confirm('确定将 ' + p.name + (p.inHand ? ' 在本手结算后离场封存？' : ' 离场封存？'))) send('leave');
-      }}>离场封存</button>}
+        const msg = online
+          ? (p.inHand
+            ? `确定将 ${p.name} 立即弃牌（如可行动）并在本手结算后退桌封存？`
+            : `确定将 ${p.name} 主动退桌并封存剩余筹码？`)
+          : ('确定将 ' + p.name + (p.inHand ? ' 在本手结算后离场封存？' : ' 离场封存？'));
+        if (window.confirm(msg)) send('leave');
+      }}>{online ? '主动退桌' : '离场封存'}</button>}
     </div>}
   </details>;
 }

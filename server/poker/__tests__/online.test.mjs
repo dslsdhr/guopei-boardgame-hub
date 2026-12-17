@@ -413,3 +413,52 @@ test('AI 除全下外 100% 整 10 下注，且对垃圾牌/公共对有基本牌
     assert.equal(move.type, 'fold', `${style} should fold board-pair air facing 200 river bet`);
   }
 });
+
+test('线上局主动退桌：局间立即离场、轮到自己/非自己回合中弃牌退桌、重新入座均保持筹码守恒', t => {
+  // 1) 局间主动退桌并支持重新入座
+  const g1 = table(t, [500, 500, 500]);
+  const bId1 = g1.state().players[1].playerId;
+  g1.act('B', 'leave', { playerId: bId1 });
+  assert.equal(g1.state().players[1].status, 'left');
+  assert.equal(g1.state().players[1].finalChips, 500);
+  assert.equal(g1.state().players[1].stack, 0);
+  // B 之后可重新一键入座
+  g1.act('B', 'add', { name: 'B' });
+  assert.equal(g1.state().players.filter(p => p.status !== 'left' && p.name === 'B').length, 1);
+
+  // 2) 单挑中轮到自己时主动退桌 -> 立即弃牌结算并退桌
+  const g2 = table(t, [500, 500]);
+  g2.act('A', 'start');
+  assert.equal(g2.turn().name, 'A');
+  g2.act('A', 'leave', { playerId: g2.state().players[0].playerId });
+  assert.equal(g2.state().street, null);
+  assert.equal(g2.state().players[0].status, 'left');
+  assert.equal(g2.state().players[0].finalChips, 495);
+  assert.equal(g2.state().players[1].stack, 505);
+
+  // 3) 单挑中非自己回合主动退桌 -> 同样立即弃牌结算并退桌
+  const g3 = table(t, [500, 500]);
+  g3.act('A', 'start');
+  assert.equal(g3.turn().name, 'A');
+  g3.act('B', 'leave', { playerId: g3.state().players[1].playerId });
+  assert.equal(g3.state().street, null);
+  assert.equal(g3.state().players[1].status, 'left');
+  assert.equal(g3.state().players[1].finalChips, 490);
+  assert.equal(g3.state().players[0].stack, 510);
+
+  // 4) 三人局中非当前行动者退桌 -> 立刻弃牌不卡流程，其余两人打完本手后自动离场
+  const g4 = table(t, [500, 500, 500]);
+  g4.act('A', 'start');
+  // 3人局：A=D, B=SB(5), C=BB(10)，翻牌前先轮到 A
+  assert.equal(g4.turn().name, 'A');
+  g4.act('B', 'leave', { playerId: g4.state().players[1].playerId });
+  assert.equal(g4.state().players[1].folded, true);
+  assert.equal(g4.state().players[1].leaveAfterHand, true);
+  assert.equal(g4.turn().name, 'A');
+  // A 弃牌 -> C 收池，B 本手结束后自动变成 left 封存 495
+  g4.play('fold');
+  assert.equal(g4.state().street, null);
+  assert.equal(g4.state().players[1].status, 'left');
+  assert.equal(g4.state().players[1].finalChips, 495);
+  assert.equal(g4.state().players[2].stack, 505);
+});

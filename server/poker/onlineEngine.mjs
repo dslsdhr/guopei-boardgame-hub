@@ -277,7 +277,30 @@ export function applyOnlineAction(before, type, data, ctx) {
     assertChipConservation(s);
     return { state:s, message:`${p.name} 复活补充 +${REVIVE_AMOUNT}（${generationLabel(p.reviveCount)}）` };
   }
-  if (['away','resume','leave'].includes(type)) {
+  if (type === 'leave') {
+    check(self,'仅可管理本人座位',403);
+    if (!p.inHand) return applyAction(s,'leave',{ playerId:targetId },ctx);
+    p.leaveAfterHand = true;
+    let message = p.name + ' 将在本手结算后退桌';
+    if (canAct(p)) {
+      if (p.playerId === s.currentActorId) {
+        message = move(s,p,'fold').replace(p.name + ' 弃牌', p.name + ' 弃牌退桌');
+        if (p.inHand) p.lastAction = '弃牌退桌';
+      } else {
+        p.folded = true;
+        p.lastAction = '弃牌退桌';
+        s.pendingToAct = s.pendingToAct.filter(id => id !== p.playerId);
+        let tail = '';
+        if (s.players.filter(live).length === 1 || s.players.filter(canAct).length <= 1) {
+          tail = advance(s,p.playerId);
+        }
+        message = p.name + ' 弃牌退桌' + tail;
+      }
+    }
+    assertChipConservation(s);
+    return { state:s, message };
+  }
+  if (['away','resume'].includes(type)) {
     check(self,'仅可管理本人座位',403);
     return applyAction(s,type,{ playerId:targetId },ctx);
   }
