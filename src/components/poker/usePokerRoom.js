@@ -4,10 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export async function pokerApi(path, body) {
+export async function pokerApi(path, body, viewer) {
   const response = await fetch('/api/poker/' + path, {
     cache: 'no-store',
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    headers: {
+      ...(viewer && { 'X-Poker-Actor': encodeURIComponent(viewer) }),
+      ...(body && { 'Content-Type': 'application/json' })
+    },
+    ...(body && { method: 'POST', body: JSON.stringify(body) })
   });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status });
@@ -42,13 +46,14 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
       setRoom(null);
       setRoomId('');
       setSession({ enabled: true, authenticated: false, sessionDisplayName: '' });
-    } else if (err.status === 404 && roomId) {
+    } else if (err.status === 404) {
+      generation.current++;
       version.current = -1;
       setRoom(null);
       setRoomId('');
     }
     setError(err.message || '同步失败，请重试');
-  }, [roomId]);
+  }, []);
 
   const refreshLobby = useCallback(async () => {
     const epoch = generation.current;
@@ -64,12 +69,18 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
     if (!targetId) return;
     const epoch = generation.current;
     try {
-      const data = await pokerApi(`rooms/${encodeURIComponent(targetId)}/state`);
+      const data = await pokerApi(`rooms/${encodeURIComponent(targetId)}/state`, null, actorName);
       acceptRoom(data, epoch, targetId);
     } catch (err) {
-      if (epoch === generation.current) fail(err);
+      if (epoch !== generation.current) return;
+      if (err.status === 403) {
+        generation.current++;
+        setRoom(null);
+        setRoomId('');
+      }
+      fail(err);
     }
-  }, [roomId, acceptRoom, fail]);
+  }, [roomId, acceptRoom, fail, actorName]);
 
   const status = useCallback(async () => {
     const epoch = ++generation.current;
@@ -174,6 +185,7 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
   });
 
   const enterRoom = useCallback(id => {
+    generation.current++;
     setError('');
     version.current = -1;
     setRoom(null);
@@ -181,6 +193,7 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
   }, []);
 
   const leaveRoomView = useCallback(() => {
+    generation.current++;
     setError('');
     version.current = -1;
     setRoom(null);
@@ -188,7 +201,7 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
   }, []);
 
   const createRoomAction = payload => run(async () => {
-    const res = await pokerApi('rooms', { ...payload, actorName });
+    const res = await pokerApi('rooms', { ...payload, actorName }, payload.mode === 'online' ? actorName : null);
     version.current = res.room.version;
     setRoom(res.room);
     setRoomId(res.roomId);
@@ -208,10 +221,11 @@ export default function usePokerRoom(actorName = '', initialRoomId = '') {
       const action = { type, payload, expectedVersion, requestId: requestId(), actorName };
       const ep = `rooms/${encodeURIComponent(roomId)}/action`;
       let result;
-      try { result = await pokerApi(ep, action); }
+      const viewer = room?.mode === 'online' ? actorName : null;
+      try { result = await pokerApi(ep, action, viewer); }
       catch (err) {
         if (err.status) throw err;
-        result = await pokerApi(ep, action);
+        result = await pokerApi(ep, action, viewer);
       }
       lastCommit.current = { key, until: performance.now() + 350 };
       if (result.closed) {

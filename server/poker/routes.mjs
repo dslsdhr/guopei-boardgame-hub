@@ -10,9 +10,84 @@ import {
   activeRoomCount
 } from './store.mjs';
 import { requirePoker as check } from './pots.mjs';
+import { randomInt, randomUUID } from 'node:crypto';
+import { decideBotAction } from './bot.mjs';
 
 const clients = new Map();
+const botTimers = new WeakMap();
 let lobbyTick = 1;
+
+function cancelBots(db, roomId) {
+  const timers = botTimers.get(db);
+  if (!timers) return;
+  for (const [id,timer] of timers) {
+    if (roomId && roomId !== id) continue;
+    clearTimeout(timer);
+    timers.delete(id);
+  }
+}
+
+function botTurn(db, roomId) {
+  const row = db.prepare("SELECT state_json,version FROM poker_rooms WHERE room_id=? AND mode='online' AND status='active'").get(roomId);
+  if (!row) return;
+  const state = JSON.parse(row.state_json);
+  const bot = state.players.find(p => p.playerId === state.currentActorId && p.isBot);
+  if (bot) return { state, bot, expectedVersion:row.version };
+}
+
+export function scheduleBotTurn(db, roomId) {
+  if (!botTimers.has(db)) botTimers.set(db,new Map());
+  const timers = botTimers.get(db);
+  if (timers.has(roomId) || !botTurn(db,roomId) || !enabled(db)) return;
+  const timer = setTimeout(() => {
+    timers.delete(roomId);
+    if (!db.isOpen || !enabled(db)) return;
+    const turn = botTurn(db,roomId);
+    if (!turn) return;
+    const { state, bot, expectedVersion } = turn;
+    const send = action => submitAction(db, roomId, {
+      ...action, requestId:randomUUID(), expectedVersion
+    }, bot.name, true);
+    try {
+      let result;
+      try {
+        result = send(decideBotAction(state,bot));
+      } catch (err) {
+        if (err.status !== 400) throw err;
+        result = send({ type:bot.streetBet < state.currentBet ? 'fold' : 'check', payload:{ playerId:bot.playerId } });
+      }
+      publishRoom(db,result);
+    } catch (err) {
+      if (err.status !== 409) {
+        console.error('[poker] AI 行动失败',err);
+        return;
+      }
+    }
+    scheduleBotTurn(db,roomId);
+  },randomInt(700,1101));
+  timers.set(roomId,timer);
+  timer.unref();
+}
+
+// 同一工具密码可被多人共享。有效会话期间，另一登录不能靠同名接管座位。
+function bindOnlineAccess(db,roomId,user,req) {
+  db.prepare('INSERT OR REPLACE INTO poker_online_access(room_id,name,token_hash) VALUES(?,?,?)')
+    .run(roomId,user.name,accessKey(req));
+}
+
+function verifyOnlineAccess(db,roomId,user,req,data) {
+  const header = req.headers['x-poker-actor'];
+  check(header === undefined || header === encodeURIComponent(user.name),'主站身份已切换，请重新验证',401);
+  check(data?.actorName === undefined || data.actorName === user.name,'不可冒用其他玩家身份',403);
+  check(user.name !== '社团成员','请使用主站姓名重新验证',401);
+  if (!roomId) return;
+  const bound = db.prepare(`SELECT b.token_hash,a.expires_at FROM poker_online_access b
+    LEFT JOIN poker_access a ON a.token_hash=b.token_hash WHERE b.room_id=? AND b.name=?`).get(roomId,user.name);
+  if (bound && bound.token_hash !== accessKey(req)) {
+    check(!bound.expires_at || bound.expires_at <= Date.now(),'该姓名已在另一设备入座，请先在原设备退出筹码台登录',403);
+    bindOnlineAccess(db,roomId,user,req);
+  }
+}
 
 const eventPayload = obj => 'data: ' + JSON.stringify(obj) + '\n\n';
 
@@ -57,6 +132,7 @@ function subscribe(db, req, res, user, roomId) {
   });
   clients.set(res, { db, key: accessKey(req), expiry: user.expiry, roomId: roomId || '' });
   if (roomId) {
+    scheduleBotTurn(db,roomId);
     const row = db.prepare("SELECT version FROM poker_rooms WHERE room_id=? AND status='active'").get(roomId);
     res.write(eventPayload({ roomId, version: row ? row.version : -1, closed: !row }));
   } else {
@@ -105,6 +181,8 @@ export async function handlePokerRequest(req, res, db, verifyAdminReq) {
       check(verify(), '管理会话已失效', 401);
       if (post && data.archiveAll === true) {
         const resArch = archiveAllActiveRooms(db);
+        cancelBots(db);
+        db.exec('DELETE FROM poker_online_access');
         // Notify all connected lobby/room SSE clients
         for (const [clientRes, client] of clients) {
           if (client.db !== db || clientRes.writableEnded) continue;
@@ -113,6 +191,7 @@ export async function handlePokerRequest(req, res, db, verifyAdminReq) {
         }
         return send({ enabled: enabled(db), activeRooms: activeRoomCount(db), ...resArch });
       } else if (post && await updateAccess(db, data, verify)) {
+        cancelBots(db);
         disconnect(db);
       }
       return send({ enabled: enabled(db), activeRooms: activeRoomCount(db) });
@@ -140,10 +219,13 @@ export async function handlePokerRequest(req, res, db, verifyAdminReq) {
       return send(listRooms(db));
     }
     if (post && path === '/api/poker/rooms') {
-      const creator = (typeof data.actorName === 'string' && data.actorName.trim().slice(0, 32)) || user.name;
+      const online = data.mode === 'online';
+      if (online) verifyOnlineAccess(db,null,user,req,data);
+      const creator = online ? user.name : (typeof data.actorName === 'string' && data.actorName.trim().slice(0, 32)) || user.name;
       const created = createPokerRoom(db, data, creator);
+      if (online) bindOnlineAccess(db,created.roomId,user,req);
       publishLobby(db);
-      return send({ ...created, room: readRoom(db, created.roomId) }, 201);
+      return send({ ...created, room: readRoom(db, created.roomId,user.name) }, 201);
     }
     if (post && path === '/api/poker/rooms/join-code') {
       const found = findRoomByCode(db, data.code);
@@ -160,8 +242,12 @@ export async function handlePokerRequest(req, res, db, verifyAdminReq) {
     const roomMatch = path.match(/^\/api\/poker\/rooms\/([a-zA-Z0-9_-]+)\/(state|action|history)$/);
     if (roomMatch) {
       const [, roomId, sub] = roomMatch;
+      const online = db.prepare('SELECT mode FROM poker_rooms WHERE room_id=?').get(roomId)?.mode === 'online';
+      if (online) verifyOnlineAccess(db,roomId,user,req,data);
       if (!post && sub === 'state') {
-        return send(readRoom(db, roomId));
+        const room = readRoom(db, roomId,user.name);
+        if (online) scheduleBotTurn(db,roomId);
+        return send(room);
       }
       if (!post && sub === 'history') {
         const before = Number(url.searchParams.get('before') || Number.MAX_SAFE_INTEGER);
@@ -169,11 +255,19 @@ export async function handlePokerRequest(req, res, db, verifyAdminReq) {
         return send(history(db, roomId, before));
       }
       if (post && sub === 'action') {
-        const actor = (typeof data.actorName === 'string' && data.actorName.trim().slice(0, 32)) || user.name;
+        const actor = online ? user.name : (typeof data.actorName === 'string' && data.actorName.trim().slice(0, 32)) || user.name;
         const result = submitAction(db, roomId, data, actor);
+        if (online && !result.duplicate) {
+          if (data.type === 'add') bindOnlineAccess(db,roomId,user,req);
+          if (result.closed || data.type === 'archive') {
+            cancelBots(db,roomId);
+            db.prepare('DELETE FROM poker_online_access WHERE room_id=?').run(roomId);
+            if (!result.closed) bindOnlineAccess(db,roomId,user,req);
+          } else scheduleBotTurn(db,roomId);
+        }
         publishRoom(db, result);
         if (result.closed) return send({ closed: true, roomId });
-        return send(readRoom(db, roomId));
+        return send(readRoom(db, roomId,user.name));
       }
     }
 

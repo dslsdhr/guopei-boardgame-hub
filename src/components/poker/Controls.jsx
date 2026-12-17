@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export function Notice() {
-  return <p className="text-center text-xs leading-5 text-slate-500">仅用于社团线下娱乐虚拟筹码记录，筹码不具有货币价值，不可交易或兑换</p>;
+  return <p className="text-center text-xs leading-5 text-slate-500">仅用于社团娱乐，虚拟筹码不具有货币价值，不可交易或兑换</p>;
 }
 
 export function ErrorMessage({ error, clear }) {

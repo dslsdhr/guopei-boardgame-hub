@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import usePokerRoom from './usePokerRoom';
 import ActionPanel from './ActionPanel';
+import OnlinePokerTable from './OnlinePokerTable';
 import SettlementModal from './SettlementModal';
 import RoomSettingsModal from './RoomSettingsModal';
 import { Dialog, ErrorMessage, Notice } from './Controls';
@@ -75,6 +76,7 @@ function Login({ api, currentUser, onClose }) {
 }
 
 function CreateRoomModal({ defaultRoomName, selfName, busy, error, clear, onCreate, onClose }) {
+  const [mode, setMode] = useState('online');
   const [name, setName] = useState(defaultRoomName);
   const [initial, setInitial] = useState('500');
   const [smallBlind, setSmallBlind] = useState('5');
@@ -90,17 +92,27 @@ function CreateRoomModal({ defaultRoomName, selfName, busy, error, clear, onCrea
         onSubmit={async e => {
           e.preventDefault();
           const ok = await onCreate({
+            mode,
             name: name.trim(),
             initial: Number(initial) || 500,
             smallBlind: Number(smallBlind) || 5,
             bigBlind: Number(bigBlind) || 10,
-            autoBlind,
+            autoBlind: mode === 'online' || autoBlind,
             allowRebuy,
             autoJoin
           });
           if (ok) onClose();
         }}
       >
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="房间模式">
+          {[['online','线上发牌局','直接开玩'],['chips','线下筹码台','实牌记账']].map(([id,title,desc]) => (
+            <button type="button" key={id} aria-pressed={mode === id} onClick={() => setMode(id)}
+              className={'pk-btn flex-col !gap-0 py-2 ' + (mode === id ? 'pk-selected' : '')}>
+              <span className="flex items-center gap-1">{id === 'online' ? <Spade size={15}/> : <Coins size={15}/>}{title}</span>
+              <span className="text-xs font-normal">{desc}</span>
+            </button>
+          ))}
+        </div>
         <label className="pk-label">
           房间名称
           <input
@@ -157,13 +169,13 @@ function CreateRoomModal({ defaultRoomName, selfName, busy, error, clear, onCrea
             <input type="checkbox" checked={autoJoin} onChange={e => setAutoJoin(e.target.checked)} />
             创建后自动把「{selfName}」加入 1 号座位（+{Number(initial) || 500}）
           </label>
-          <label className="pk-check text-xs">
+          {mode === 'chips' && <label className="pk-check text-xs">
             <input type="checkbox" checked={autoBlind} onChange={e => setAutoBlind(e.target.checked)} />
             开手自动扣盲注
-          </label>
+          </label>}
           <label className="pk-check text-xs">
             <input type="checkbox" checked={allowRebuy} onChange={e => setAllowRebuy(e.target.checked)} />
-            允许随时免费补码
+            {mode === 'online' ? '允许手间免费补码，AI 清零后自动补码' : '允许随时免费补码'}
           </label>
         </div>
 
@@ -212,7 +224,7 @@ function RoomLobby({ api, currentUser, onClose }) {
           <div className="rounded-2xl bg-[#103f35] text-white p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <div className="text-xs text-emerald-200 font-semibold">线下虚拟筹码房间</div>
+                <div className="text-xs text-emerald-200 font-semibold">线上发牌 · 线下筹码</div>
                 <div className="text-lg font-bold mt-0.5">创建新房间，或直接加入朋友的桌</div>
               </div>
               <button
@@ -295,6 +307,9 @@ function RoomLobby({ api, currentUser, onClose }) {
                             </span>
                             <span>盲注 {r.config.smallBlind}/{r.config.bigBlind}</span>
                             <span>· 初始 {r.config.initial}</span>
+                            <b className={'rounded px-1.5 py-0.5 ' + (r.mode === 'online' ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700')}>
+                              {r.mode === 'online' ? '线上发牌' : '线下筹码'}
+                            </b>
                           </div>
                         </div>
                         <span
@@ -309,7 +324,7 @@ function RoomLobby({ api, currentUser, onClose }) {
                       <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2">
                         <span className="inline-flex items-center gap-1 font-semibold">
                           <Users size={13} className="text-emerald-700" />
-                          {r.playerCount} 人在桌
+                          {r.mode === 'online' ? `${r.humanCount} 真人 + ${r.botCount} AI` : `${r.playerCount} 人在桌`}
                         </span>
                         <span className="inline-flex items-center gap-1 font-bold text-emerald-900">
                           <Coins size={13} />
@@ -655,7 +670,11 @@ function Table({ api, members, currentUser, onClose }) {
   );
 }
 
-export default function PokerRoom({ members, currentUser, initialRoomId = '', onClose }) {
+export default function PokerRoom(props) {
+  return <PokerSession key={props.currentUser.name} {...props}/>;
+}
+
+function PokerSession({ members, currentUser, initialRoomId = '', onClose }) {
   const api = usePokerRoom(currentUser.name, initialRoomId);
   if (!api.session?.authenticated) {
     return <Login api={api} currentUser={currentUser} onClose={onClose} />;
@@ -673,5 +692,6 @@ export default function PokerRoom({ members, currentUser, initialRoomId = '', on
       </Dialog>
     );
   }
-  return <Table key={api.room.roomId + ':' + api.room.state.sessionId} api={api} members={members} currentUser={currentUser} onClose={onClose} />;
+  const RoomTable = api.room.mode === 'online' ? OnlinePokerTable : Table;
+  return <RoomTable key={api.room.roomId + ':' + api.room.state.sessionId} api={api} members={members} currentUser={currentUser} onClose={onClose} />;
 }

@@ -1,6 +1,7 @@
 import { randomUUID, randomInt } from 'node:crypto';
 import { applyAction, createRoom, assertChipConservation, standings } from './engine.mjs';
 import { computePots, requirePoker as check } from './pots.mjs';
+import { applyOnlineAction, createOnlineRoom, sanitizeOnlineState } from './onlineEngine.mjs';
 
 function tableColumns(db, tableName) {
   try {
@@ -17,6 +18,7 @@ export function initPokerTables(db) {
       code TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       creator_name TEXT NOT NULL DEFAULT '',
+      mode TEXT NOT NULL DEFAULT 'chips',
       version INTEGER NOT NULL DEFAULT 0,
       state_json TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'active',
@@ -35,7 +37,17 @@ export function initPokerTables(db) {
       display_name TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS poker_online_access (
+      room_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL,
+      PRIMARY KEY(room_id, name)
+    );
   `);
+
+  if (!tableColumns(db, 'poker_rooms').includes('mode')) {
+    db.exec("ALTER TABLE poker_rooms ADD COLUMN mode TEXT NOT NULL DEFAULT 'chips'");
+  }
 
   // Safe schema migration if existing DB came from single-room v1
   const sessCols = tableColumns(db, 'poker_sessions');
@@ -122,6 +134,9 @@ function summarizeRoom(row) {
     code: row.code,
     name: row.name,
     creatorName: row.creator_name,
+    mode: row.mode,
+    botCount: seated.filter(p => p.isBot).length,
+    humanCount: seated.filter(p => !p.isBot).length,
     version: row.version,
     hand: state.hand || 0,
     street: state.street || null,
@@ -166,18 +181,23 @@ export function createPokerRoom(db, payload = {}, creatorName = '社团成员') 
     const now = Date.now();
     const roomId = 'pk_' + randomUUID().replace(/-/g, '').slice(0, 10);
     const code = generateRoomCode(db);
-    let state = createRoom(randomUUID(), now, { initial, smallBlind, bigBlind, autoBlind, allowRebuy });
+    const mode = payload.mode ?? 'chips';
+    check(mode === 'chips' || mode === 'online', '未知房间模式');
+    const online = mode === 'online';
+    const create = online ? createOnlineRoom : createRoom;
+    let state = create(randomUUID(), now, { initial, smallBlind, bigBlind, autoBlind, allowRebuy });
     let version = 0;
 
     db.prepare(`
-      INSERT INTO poker_rooms(room_id, code, name, creator_name, version, state_json, status, created_at, updated_at)
-      VALUES(?, ?, ?, ?, 0, ?, 'active', ?, ?)
-    `).run(roomId, code, roomName, creatorName, JSON.stringify(state), now, now);
+      INSERT INTO poker_rooms(room_id, code, name, creator_name, mode, version, state_json, status, created_at, updated_at)
+      VALUES(?, ?, ?, ?, ?, 0, ?, 'active', ?, ?)
+    `).run(roomId, code, roomName, creatorName, mode, JSON.stringify(state), now, now);
 
     // Optionally seat creator immediately on room creation
     if (payload.autoJoin !== false && creatorName && creatorName !== '社团成员') {
       const beforeJson = JSON.stringify(state);
-      const res = applyAction(state, 'add', { name: creatorName, immediate: false }, { id: randomUUID(), now });
+      const apply = online ? applyOnlineAction : applyAction;
+      const res = apply(state, 'add', { name: creatorName, immediate: false }, { id: randomUUID(), now, actor:creatorName });
       state = res.state;
       version = 1;
       db.prepare('UPDATE poker_rooms SET version=?, state_json=?, updated_at=? WHERE room_id=?')
@@ -227,7 +247,7 @@ const lastAction = (db, roomId) => db.prepare(`
   ORDER BY version DESC LIMIT 1
 `).get(roomId);
 
-export function readRoom(db, roomId) {
+export function readRoom(db, roomId, viewerName) {
   const row = db.prepare("SELECT * FROM poker_rooms WHERE room_id=? AND status='active'").get(roomId);
   check(row, '房间不存在或已归档关闭', 404);
   const state = JSON.parse(row.state_json);
@@ -236,13 +256,14 @@ export function readRoom(db, roomId) {
     code: row.code,
     roomName: row.name,
     creatorName: row.creator_name,
-    state,
+    mode: row.mode,
+    state: row.mode === 'online' ? sanitizeOnlineState(state, viewerName) : state,
     version: row.version,
     computedPots: computePots(state.players),
     recentActions: actions(db, roomId, 5, row.version + 1),
     conservationCheck: assertChipConservation(state),
     standings: standings(state),
-    canUndo: !!lastAction(db, roomId)
+    canUndo: row.mode !== 'online' && !!lastAction(db, roomId)
   };
 }
 
@@ -258,7 +279,7 @@ function undoLastAction(db, roomId) {
   return { state, message: '撤销 · ' + row.message };
 }
 
-export function submitAction(db, roomId, { requestId, expectedVersion, type, payload = {} }, actor) {
+export function submitAction(db, roomId, { requestId, expectedVersion, type, payload = {} }, actor, botTurn = false) {
   return transaction(db, () => {
     check(typeof requestId === 'string' && requestId.trim() && requestId.length <= 128, '缺少请求标识');
     check(typeof type === 'string' && payload && typeof payload === 'object' && !Array.isArray(payload), '操作格式错误');
@@ -270,9 +291,12 @@ export function submitAction(db, roomId, { requestId, expectedVersion, type, pay
     check(room.version === expectedVersion, '牌桌已更新，请核对后重试', 409);
     const before = JSON.parse(room.state_json);
     const now = Date.now();
+    const online = room.mode === 'online';
+    const ctx = { id:randomUUID(), now, actor, creatorName:room.creator_name, botTurn };
 
     // Closing an empty room directly without requiring players
     if (type === 'closeRoom') {
+      if (online) check(actor === room.creator_name && !botTurn, '仅房主可关闭房间', 403);
       if (before.players.length > 0) {
         const archived = applyAction(before, 'archive', {}, { id: randomUUID(), now });
         if (archived.archive) {
@@ -284,9 +308,9 @@ export function submitAction(db, roomId, { requestId, expectedVersion, type, pay
       return { roomId, version: room.version + 1, closed: true };
     }
 
-    const result = type === 'undo'
+    const result = online ? applyOnlineAction(before, type, payload, ctx) : type === 'undo'
       ? undoLastAction(db, roomId)
-      : applyAction(before, type, payload, { id: randomUUID(), now });
+      : applyAction(before, type, payload, ctx);
     if (result.archive) {
       db.prepare('INSERT INTO poker_sessions(session_id, room_id, room_name, ended_at, summary_json) VALUES(?,?,?,?,?)')
         .run(before.sessionId, roomId, room.name, now, JSON.stringify(result.archive));

@@ -35,7 +35,25 @@ function AddPlayer({ members, state, submit, self }) {
   </form>;
 }
 
-function Config({ config, submit, version }) {
+export const styles = { tight:'紧凶', loose:'松凶', balanced:'稳健', caller:'跟注站' };
+
+function AddBot({ state, submit, count }) {
+  const [style,setStyle] = useState('');
+  return <div className="space-y-3">
+    <label className="pk-label">AI 风格
+      <select value={style} onChange={e => setStyle(e.target.value)}>
+        <option value="">自动分配</option>
+        {Object.entries(styles).map(([id,name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+    </label>
+    <button className="pk-btn pk-primary w-full" disabled={count >= 9} onClick={() => submit('addBot',{style})}>
+      {count >= 9 ? '座位已满' : state.street ? '添加 AI · 下一手入座' : '+ 添加 AI'}（{count}/9）
+    </button>
+    <p className="text-xs text-slate-600">真人从房间列表进入后自行入座。移出 AI 请到「玩家」选择对应座位。</p>
+  </div>;
+}
+
+function Config({ config, submit, version, online }) {
   const [form,setForm] = useState(config);
   const [base,setBase] = useState(version);
   const [saved,setSaved] = useState(false);
@@ -51,7 +69,8 @@ function Config({ config, submit, version }) {
         className={'pk-btn ' + (+form.smallBlind === smallBlind && +form.bigBlind === bigBlind ? 'pk-selected' : '')}
         onClick={() => update({smallBlind,bigBlind})}>{smallBlind} / {bigBlind}</button>)}
     </div>
-    {Object.entries({autoBlind:'开手自动扣盲注',allowRebuy:'允许随时免费补码'}).map(([k,label]) =>
+    {Object.entries(online ? {allowRebuy:'允许手间补码，AI 清零后自动补码'} :
+      {autoBlind:'开手自动扣盲注',allowRebuy:'允许随时免费补码'}).map(([k,label]) =>
       <label key={k} className="pk-check"><input type="checkbox" checked={form[k]}
         onChange={e => update({[k]:e.target.checked})}/>{label}</label>)}
     <p className="text-xs text-slate-500">初始筹码仅对新入座玩家生效，盲注从下一手起生效。</p>
@@ -65,26 +84,29 @@ function Config({ config, submit, version }) {
   </div>;
 }
 
-function ManagePlayer({ p, allow, submit }) {
-  const [amount,setAmount] = useState('500');
+function ManagePlayer({ p, allow, submit, online, owner, self, initial }) {
+  const [amount,setAmount] = useState(online ? String(initial) : '500');
   const send = (type,data) => submit(type,{playerId:p.playerId,...data});
   const waiting = p.status === 'waiting';
   const resume = p.status === 'away' || p.leaveAfterHand;
   return <details className="pk-card">
     <summary className="cursor-pointer py-1.5 font-semibold">{p.name} · {waiting ? '候场' : '剩余 ' + p.stack}
       {p.leaveAfterHand ? ' · 本手后离场' : p.status === 'away' ? ' · 暂离' : ''}</summary>
-    {!waiting && allow && <div className="flex gap-2 mt-2">
+    {!waiting && allow && (!online || (!p.inHand && (owner || self === p.name))) && <div className="flex gap-2 mt-2">
       <input className="flex-1 w-0" aria-label="补充筹码数量" inputMode="numeric" value={amount}
         onChange={e => { if (/^\d*$/.test(e.target.value)) setAmount(e.target.value); }}/>
       <button className="pk-btn pk-primary" disabled={+amount <= 0} onClick={() => send('rebuy',{amount:+amount})}>补充筹码</button>
     </div>}
-    <div className="flex gap-2 mt-2">
+    {online && p.inHand && allow && (owner || self === p.name) && <p className="text-xs text-slate-600">本手结束后可补码</p>}
+    {online && p.isBot && owner && !p.leaveAfterHand && <button className="pk-btn pk-red w-full mt-2"
+      onClick={() => send('removeBot')}>{p.inHand ? '本手后移出 AI' : '移出 AI'}</button>}
+    {(!online || (!p.isBot && self === p.name)) && <div className="flex gap-2 mt-2">
       {!waiting && <button className="pk-btn flex-1" onClick={() => send(resume ? 'resume' : 'away')}>
         {resume ? '恢复上桌' : p.inHand ? '下手暂离' : '暂离'}</button>}
       {!p.leaveAfterHand && <button className="pk-btn pk-red flex-1" onClick={() => {
         if (window.confirm('确定将 ' + p.name + (p.inHand ? ' 在本手结算后离场封存？' : ' 离场封存？'))) send('leave');
       }}>离场封存</button>}
-    </div>
+    </div>}
   </details>;
 }
 
@@ -139,20 +161,28 @@ export default function RoomSettingsModal({ initialTab, room, members, self, sub
   const [tab,setTab] = useState(initialTab);
   const { state, conservationCheck, version } = room;
   const seated = state.players.filter(p => p.status !== 'left');
+  const online = room.mode === 'online';
+  const owner = room.creatorName === self;
+  const tabs = online ? (owner ? ['添加 AI'] : []) : ['加人'];
   return <Dialog title="筹码台管理" onClose={onClose} {...props}>
     <fieldset disabled={busy} className="min-w-0 p-4 space-y-3">
       <nav className="flex gap-1 flex-wrap text-xs">
-        {['加人','玩家','设置','战绩','操作记录'].map(n => <button key={n}
+        {[...tabs,'玩家','设置','战绩','操作记录'].map(n => <button key={n}
           className={'pk-btn grow !px-2 ' + (tab === n ? 'pk-dark' : '')} onClick={() => setTab(n)}>{n}</button>)}
       </nav>
-      {tab === '加人' && <AddPlayer {...{members,state,submit,self}}/>}
+      {!online && tab === '加人' && <AddPlayer {...{members,state,submit,self}}/>}
+      {online && owner && tab === '添加 AI' && <AddBot {...{state,submit}} count={seated.length}/>}
       {tab === '玩家' && (seated.length ? seated.map(p =>
-        <ManagePlayer key={p.playerId} p={p} allow={state.config.allowRebuy} submit={submit}/>) : '请先添加玩家')}
+        <ManagePlayer key={p.playerId} p={p} allow={state.config.allowRebuy} initial={state.config.initial}
+          {...{submit,online,owner,self}}/>) : '请先添加玩家')}
       {tab === '设置' && <>
-        <Config config={state.config} submit={submit} version={version}/>
+        {online && (!owner || state.street)
+          ? <p className="text-sm">盲注 {state.config.smallBlind}/{state.config.bigBlind} · 初始 {state.config.initial} · {state.config.allowRebuy ? '允许补码' : '停用补码'}。房主可在两手之间修改设置。</p>
+          : <Config config={state.config} submit={submit} version={version} online={online}/>}
         <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-3">
           <button className="pk-btn" onClick={() => { onClose(); leaveRoomView?.(); }}>返回房间列表</button>
           <button className="pk-btn" onClick={logout}><LogOut size={15}/>退出登录</button>
+          {(!online || owner) && <>
           <button className="pk-btn" disabled={!state.players.length} onClick={async () => {
             const tip = state.street ? '当前手牌尚未结算，所有投入将原路退回。' : '';
             if (window.confirm(tip + '确定归档本场战绩并在本房间重开新场？') && await submit('archive')) onClose();
@@ -161,6 +191,7 @@ export default function RoomSettingsModal({ initialTab, room, members, self, sub
             const tip = state.street ? '当前手牌尚未结算，所有投入将原路退回。' : '';
             if (window.confirm(tip + '确定关闭并归档此房间，返回房间列表？') && await submit('closeRoom')) onClose();
           }}>关闭此房间</button>
+          </>}
         </div>
       </>}
       {(tab === '战绩' || tab === '操作记录') && <Records room={room} log={tab === '操作记录'}/>}
