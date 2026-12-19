@@ -181,18 +181,32 @@ for (let r = 5; r <= maxTemplateRow; r++) {
   row.getCell(16).value = m.notes;
 }
 
-// Also sync Sheet 2 (社内物资表) statuses & any newly uploaded games from live server
+// Also sync Sheet 2 (社内物资表) statuses & append any newly added available games from live server
 const ws2 = wb.getWorksheet('社内物资表');
 if (ws2) {
+  const normKey = s => String(s || '').trim().split(/[（(]/)[0].trim().toLowerCase();
+  const parenKey = s => {
+    const m = String(s || '').match(/[（(]([^）)]+)[）)]/);
+    return m ? m[1].trim().toLowerCase() : '';
+  };
   const liveGameMap = new Map(live.games.map(g => [g.name, g]));
-  let inStockCnt = 0;
-  let unshippedCnt = 0;
-  let wishlistCnt = 0;
+  const liveGameBaseMap = new Map(live.games.map(g => [normKey(g.name), g]));
+  const seenNames = new Set();
+  const seenBases = new Set();
+  const seenParens = new Set();
+  let lastDataRow = 3;
+
   for (let r = 4; r <= ws2.rowCount; r++) {
     const row = ws2.getRow(r);
     const gName = String(row.getCell(2).value || '').trim();
     if (!gName || gName.includes('物资总计')) continue;
-    const lg = liveGameMap.get(gName);
+    lastDataRow = r;
+    const base = normKey(gName);
+    const pk = parenKey(gName);
+    seenNames.add(gName);
+    seenBases.add(base);
+    if (pk) seenParens.add(pk);
+    const lg = liveGameMap.get(gName) || liveGameBaseMap.get(base);
     if (lg) {
       row.getCell(6).value = lg.tagline || row.getCell(6).value;
       row.getCell(8).value = lg.holder || row.getCell(8).value;
@@ -202,6 +216,54 @@ if (ws2) {
         row.getCell(10).font = { name: 'Microsoft YaHei', size: 9.5, bold: true, color: { argb: 'FF065F46' } };
       }
     }
+  }
+
+  // Append any newly added available games from live server not yet present in Sheet 2
+  const missingAvailable = live.games.filter(g => {
+    if (!g.is_available) return false;
+    const pk = parenKey(g.name);
+    return !seenNames.has(g.name) && !seenBases.has(normKey(g.name)) && (!pk || !seenParens.has(pk));
+  });
+  for (const g of missingAvailable) {
+    lastDataRow++;
+    const row = ws2.getRow(lastDataRow);
+    row.height = 28;
+    const vals = [
+      lastDataRow - 3,
+      g.name,
+      g.sub_category || g.category,
+      `${g.min_players}-${g.max_players}人`,
+      g.duration_text || '',
+      g.tagline || '',
+      g.source_type || '个人持有',
+      g.holder || '',
+      '',
+      g.status || '已入库',
+      '',
+      g.notes || ''
+    ];
+    vals.forEach((v, idx) => {
+      const cell = row.getCell(idx + 1);
+      cell.value = v;
+      cell.border = thinBorder;
+      cell.font = { name: 'Microsoft YaHei', size: 9.5, color: { argb: 'FF0F172A' } };
+      cell.alignment = {
+        horizontal: [0, 2, 3, 4, 6, 7, 8, 9, 10].includes(idx) ? 'center' : 'left',
+        vertical: 'middle',
+        wrapText: true
+      };
+    });
+    row.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+    row.getCell(10).font = { name: 'Microsoft YaHei', size: 9.5, bold: true, color: { argb: 'FF065F46' } };
+  }
+
+  let inStockCnt = 0;
+  let unshippedCnt = 0;
+  let wishlistCnt = 0;
+  for (let r = 4; r <= ws2.rowCount; r++) {
+    const row = ws2.getRow(r);
+    const gName = String(row.getCell(2).value || '').trim();
+    if (!gName || gName.includes('物资总计')) continue;
     const st = String(row.getCell(10).value || '').trim();
     if (st.includes('已入库')) inStockCnt++;
     else if (st.includes('未发货')) unshippedCnt++;
