@@ -9,6 +9,8 @@ data/*.sqlite-shm
 *.log
 
 # Temporary & Tooling Artifacts
+.env
+.env.local
 tmp*/
 *.zip
 graphify-out/

@@ -7,6 +7,22 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
+
+// Load local gitignored .env.local if present
+const envLocalPath = path.join(ROOT, '.env.local');
+if (fs.existsSync(envLocalPath)) {
+  for (const line of fs.readFileSync(envLocalPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const k = trimmed.slice(0, eq).trim();
+      const v = trimmed.slice(eq + 1).trim();
+      if (!(k in process.env)) process.env[k] = v;
+    }
+  }
+}
+
 const SERVER_BASE = process.env.SERVER_BASE || 'http://60.205.226.128:8088';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '888888';
 
