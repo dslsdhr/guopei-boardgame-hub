@@ -1,0 +1,67 @@
+@keyframes quizFloatUp {
+  0% { opacity: 0; transform: translateY(18px) scale(0.82); }
+  20% { opacity: 1; transform: translateY(-4px) scale(1.08); }
+  80% { opacity: 1; transform: translateY(-18px) scale(1); }
+  100% { opacity: 0; transform: translateY(-34px) scale(0.95); }
+}
+
+@keyframes quizPopIn {
+  0% { opacity: 0; transform: scale(0.75) translateY(12px); }
+  65% { opacity: 1; transform: scale(1.04) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes quizPodiumRise {
+  0% { opacity: 0; transform: translateY(48px) scaleY(0.7); }
+  100% { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+@keyframes quizCrownFloat {
+  0%, 100% { transform: translateY(0) rotate(-4deg); }
+  50% { transform: translateY(-8px) rotate(4deg); }
+}
+
+@keyframes quizCountdownPulse {
+  0% { opacity: 0; transform: scale(0.45); }
+  35% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 0.9; transform: scale(1); }
+}
+
+@keyframes quizShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+.quiz-float-score {
+  animation: quizFloatUp 1.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.quiz-pop-in {
+  animation: quizPopIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.quiz-podium-rise {
+  transform-origin: bottom center;
+  animation: quizPodiumRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.quiz-crown-float {
+  animation: quizCrownFloat 2.4s ease-in-out infinite;
+}
+
+.quiz-countdown-num {
+  animation: quizCountdownPulse 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.quiz-shake {
+  animation: quizShake 0.42s ease-in-out;
+}
+
+.classified-stamp {
+  border: 2px solid rgba(220, 38, 38, 0.75);
+  color: #dc2626;
+  background: rgba(254, 226, 226, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.25);
+  transform: rotate(-4deg);
+}

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { handlePokerRequest } from './poker/routes.mjs';
+import { handleQuizRequest } from './quiz/routes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -422,26 +423,41 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
+const staticCache = new Map();
+
 function serveStaticFile(req, res, filePath, cacheHeader = 'public, max-age=86400') {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+  const stat = fs.statSync(filePath);
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const buf = fs.readFileSync(filePath);
   const acceptEnc = req.headers['accept-encoding'] || '';
   const compressible = ['.html', '.js', '.css', '.json', '.svg'].includes(ext);
+  const isHashedAsset = filePath.includes(`${path.sep}assets${path.sep}`);
+
+  let entry = staticCache.get(filePath);
+  if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+    const raw = fs.readFileSync(filePath);
+    const gz = (compressible && raw.length > 1024) ? zlib.gzipSync(raw) : null;
+    entry = { mtimeMs: stat.mtimeMs, size: stat.size, raw, gz };
+    if (stat.size <= 2 * 1024 * 1024 && staticCache.size < 200) {
+      staticCache.set(filePath, entry);
+    }
+  }
 
   const headers = {
     'Content-Type': contentType,
-    'Cache-Control': ext === '.html' ? 'no-cache' : cacheHeader
+    'Cache-Control': ext === '.html'
+      ? 'no-cache'
+      : (isHashedAsset ? 'public, max-age=31536000, immutable' : cacheHeader)
   };
 
-  if (compressible && buf.length > 1024 && acceptEnc.includes('gzip')) {
+  if (entry.gz && acceptEnc.includes('gzip')) {
     headers['Content-Encoding'] = 'gzip';
     res.writeHead(200, headers);
-    res.end(zlib.gzipSync(buf));
+    res.end(entry.gz);
   } else {
     res.writeHead(200, headers);
-    res.end(buf);
+    res.end(entry.raw);
   }
   return true;
 }
@@ -452,6 +468,9 @@ const server = http.createServer(async (req, res) => {
     const pathname = urlObj.pathname;
     if (pathname.startsWith('/api/poker/') || pathname.startsWith('/api/admin/poker/')) {
       return handlePokerRequest(req, res, db, verifyAdminReq);
+    }
+    if (pathname.startsWith('/api/quiz/') || pathname.startsWith('/api/admin/quiz/')) {
+      return handleQuizRequest(req, res, db, verifyAdminReq);
     }
 
     // SSE Stream

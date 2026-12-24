@@ -20,7 +20,7 @@ import TableCard from './components/TableCard';
 import CreateTableModal from './components/CreateTableModal';
 import AdminModal from './components/AdminModal';
 import ForumSection from './components/ForumSection';
-import PokerEntry from './components/poker/PokerEntry';
+import MiaomiaoEntry from './components/MiaomiaoEntry';
 import InventoryModal from './components/InventoryModal';
 import ShareTableModal, { computeTableShareVersion } from './components/ShareTableModal';
 import RescheduleModal from './components/RescheduleModal';
@@ -580,7 +580,7 @@ export default function App() {
               )}
             </button>
 
-            <PokerEntry members={members} currentUser={currentUser} ensureLoggedIn={ensureLoggedIn} />
+            <MiaomiaoEntry members={members} currentUser={currentUser} ensureLoggedIn={ensureLoggedIn} />
 
             <button
               onClick={() => setShowAdminModal(true)}

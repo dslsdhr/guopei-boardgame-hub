@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { initPokerTables } from './poker/store.mjs';
 import { ensurePokerDefaults } from './poker/auth.mjs';
+import { initQuizTables } from './quiz/store.mjs';
 import { fileURLToPath } from 'node:url';
 import { parseExcelBuffer } from './excelSync.mjs';
 import { ensureGameCover, getDefaultCoverByCategory } from './coverSearch.mjs';
@@ -251,6 +252,7 @@ export function importParsedData({ members, games }, mode = 'merge') {
 export function initDatabase() {
   initPokerTables(db);
   ensurePokerDefaults(db);
+  initQuizTables(db);
   // Safe schema migrations for existing SQLite databases
   const migrations = [
     "ALTER TABLE games ADD COLUMN tagline TEXT NOT NULL DEFAULT ''",
