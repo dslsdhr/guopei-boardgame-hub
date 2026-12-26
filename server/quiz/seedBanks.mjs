@@ -1,3 +1,5 @@
+import { BO_QUIZ_BANK } from './boBank.mjs';
+
 export const DEFAULT_QUIZ_BANKS = [
   {
     id: 'metering_2026_v1',
@@ -1053,5 +1055,6 @@ export const DEFAULT_QUIZ_BANKS = [
         explanation: '错误！前半句正确（“一工具”是 RPA 工具），后半句错误：外勤班组推行以“台区经理制”为核心的网格化管理。'
       }
     ]
-  }
+  },
+  BO_QUIZ_BANK
 ];
