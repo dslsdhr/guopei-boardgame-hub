@@ -251,7 +251,7 @@ export default function HostStage({
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
                     ['arena', '⚡ 竞技加分', '速度+连击加成'],
-                    ['exam', '📝 拟真分制', '2.5 / 4 / 1.5 分']
+                    ['exam', '📝 拟真分制', '3 / 4 / 2 分（满分100）']
                   ].map(([id, label, sub]) => (
                     <button
                       key={id}

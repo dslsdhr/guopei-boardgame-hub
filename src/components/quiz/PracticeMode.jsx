@@ -175,10 +175,10 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
             >
               <div className="flex items-center justify-between">
                 <span className="font-black text-sm text-slate-900">🎯 拟真题库（随机组卷）</span>
-                <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-600 text-white">满分 85 分</span>
+                <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-600 text-white">满分 100 分</span>
               </div>
               <div className="text-xs text-slate-600 mt-1">
-                严格按闭卷客观题配比抽题：<strong>单选 20×2.5 + 多选 5×4 + 判断 10×1.5</strong>（共 35 题）
+                严格按闭卷客观题配比抽题：<strong>单选 20×3 + 多选 5×4 + 判断 10×2</strong>（共 35 题）
               </div>
             </button>
 
@@ -467,7 +467,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
           </button>
           <div>
             <div className="text-sm font-black text-slate-900">
-              📝 考试模式 · {activePaper.scope === 'sim' ? '拟真题库（35题 / 85分）' : `全量题库（${activePaper.questions.length}题）`}
+              📝 考试模式 · {activePaper.scope === 'sim' ? '拟真题库（35题 / 100分）' : `全量题库（${activePaper.questions.length}题）`}
             </div>
             <div className="text-[11px] text-slate-500">
               {activePaper.bank.title} · 已答 {answeredCount}/{activePaper.questions.length} 题
@@ -524,7 +524,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
             <div className="text-[11px] text-slate-300">正确率 {examReport.accuracy}%（对 {examReport.correctCount}/{examReport.totalCount} 题）</div>
           </div>
           <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
-            <div className="text-[11px] text-sky-300 font-bold">单选题（2.5分/题）</div>
+            <div className="text-[11px] text-sky-300 font-bold">单选题（3分/题）</div>
             <div className="text-lg font-black">{examReport.byType.single.score} / {examReport.byType.single.max}</div>
             <div className="text-[11px] text-slate-400">对 {examReport.byType.single.correct}/{examReport.byType.single.total}</div>
           </div>
@@ -534,7 +534,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
             <div className="text-[11px] text-slate-400">对 {examReport.byType.multi.correct}/{examReport.byType.multi.total}</div>
           </div>
           <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
-            <div className="text-[11px] text-amber-300 font-bold">判断题（1.5分/题）</div>
+            <div className="text-[11px] text-amber-300 font-bold">判断题（2分/题）</div>
             <div className="text-lg font-black">{examReport.byType.judge.score} / {examReport.byType.judge.max}</div>
             <div className="text-[11px] text-slate-400">对 {examReport.byType.judge.correct}/{examReport.byType.judge.total}</div>
           </div>

@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import { DEFAULT_QUIZ_BANKS } from './seedBanks.mjs';
 
 export const SIM_EXAM_BLUEPRINT = {
-  single: { count: 20, points: 2.5 },
+  single: { count: 20, points: 3 },
   multi: { count: 5, points: 4 },
-  judge: { count: 10, points: 1.5 }
+  judge: { count: 10, points: 2 }
 };
 
 function makeError(message, status = 400) {

@@ -6,7 +6,7 @@ export default function ChampionCelebration({
   podium = [],
   top10 = [],
   scoringMode = 'arena',
-  maxExamScore = 85,
+  maxExamScore = 100,
   me,
   myScore,
   isAdmin,
