@@ -1,4 +1,5 @@
 import { BO_QUIZ_BANK } from './boBank.mjs';
+import { TRANSMISSION_QUIZ_BANK } from './transmissionBank.mjs';
 
 export const DEFAULT_QUIZ_BANKS = [
   {
@@ -1056,5 +1057,6 @@ export const DEFAULT_QUIZ_BANKS = [
       }
     ]
   },
-  BO_QUIZ_BANK
+  BO_QUIZ_BANK,
+  TRANSMISSION_QUIZ_BANK
 ];
