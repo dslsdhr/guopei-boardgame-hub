@@ -202,11 +202,17 @@ export default function HostStage({
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-1.5">抽题模式</label>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    ['sim', '拟真 35 题', '20单+5多+10判'],
-                    ['full', '全量题库', '全部题目'],
-                    ['quick10', '快闪 10 题', '热身赛']
-                  ].map(([id, label, sub]) => (
+                  {(() => {
+                    const sb = banks.find(b => b.id === selectedBankId) || banks[0];
+                    const sc = sb?.simCounts;
+                    const simLabel = sc ? `拟真 ${sc.total} 题` : '拟真 35 题';
+                    const simSub = sc ? `${sc.single}单+${sc.multi}多+${sc.judge}判` : '20单+5多+10判';
+                    return [
+                      ['sim', simLabel, simSub],
+                      ['full', '全量题库', '全部题目'],
+                      ['quick10', '快闪 10 题', '热身赛']
+                    ];
+                  })().map(([id, label, sub]) => (
                     <button
                       key={id}
                       type="button"
@@ -249,10 +255,17 @@ export default function HostStage({
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-1.5">计分与动效模式</label>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {[
-                    ['arena', '⚡ 竞技加分', '速度+连击加成'],
-                    ['exam', '📝 拟真分制', '3 / 4 / 2 分（满分100）']
-                  ].map(([id, label, sub]) => (
+                  {(() => {
+                    const sb = banks.find(b => b.id === selectedBankId) || banks[0];
+                    const sc = sb?.simCounts;
+                    const examSub = sc
+                      ? `${sc.singlePoints ?? 3} / ${sc.multiPoints ?? 4} / ${sc.judgePoints ?? 2} 分（满分${sc.maxScore}）`
+                      : '3 / 4 / 2 分（满分100）';
+                    return [
+                      ['arena', '⚡ 竞技加分', '速度+连击加成'],
+                      ['exam', '📝 拟真分制', examSub]
+                    ];
+                  })().map(([id, label, sub]) => (
                     <button
                       key={id}
                       type="button"

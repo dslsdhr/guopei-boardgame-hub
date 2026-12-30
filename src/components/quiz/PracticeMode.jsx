@@ -178,7 +178,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
                 <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-600 text-white">满分 100 分</span>
               </div>
               <div className="text-xs text-slate-600 mt-1">
-                严格按闭卷客观题配比抽题：<strong>单选 20×3 + 多选 5×4 + 判断 10×2</strong>（共 35 题）
+                按各课程官方考核配比随机抽题组卷（满分 100 分，具体题数与分值见下方题库卡片标注）
               </div>
             </button>
 
@@ -258,6 +258,11 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
                       <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">单选 {bank.singleCount}</span>
                       <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700">多选 {bank.multiCount}</span>
                       <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">判断 {bank.judgeCount}</span>
+                      {bank.simCounts && (
+                        <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200/80">
+                          拟真 {bank.simCounts.total} 题（单{bank.simCounts.single}×{bank.simCounts.singlePoints ?? 3} + 多{bank.simCounts.multi}×{bank.simCounts.multiPoints ?? 4} + 判{bank.simCounts.judge}×{bank.simCounts.judgePoints ?? 2} = {bank.simCounts.maxScore}分）
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -281,7 +286,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-black text-xs sm:text-sm shadow-sm cursor-pointer transition-all disabled:opacity-50"
                         >
                           <ClipboardCheck className="w-4 h-4" />
-                          <span>{isLoading ? '组卷中…' : `考试模式（${scopeChoice === 'sim' ? '拟真35题' : '全量'}）`}</span>
+                          <span>{isLoading ? '组卷中…' : `考试模式（${scopeChoice === 'sim' ? `拟真${bank.simCounts?.total || 35}题` : '全量'}）`}</span>
                         </button>
                         <button
                           type="button"
@@ -336,7 +341,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
                 💡 背题模式 · {activePaper.bank.title}
               </div>
               <div className="text-[11px] text-slate-500">
-                {activePaper.scope === 'sim' ? '拟真抽卷（35题）' : `全量题库（${activePaper.questions.length}题）`} · 当前显示 {visibleQuestions.length} 题
+                {activePaper.scope === 'sim' ? `拟真抽卷（${activePaper.questions.length}题）` : `全量题库（${activePaper.questions.length}题）`} · 当前显示 {visibleQuestions.length} 题
               </div>
             </div>
           </div>
@@ -467,7 +472,7 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
           </button>
           <div>
             <div className="text-sm font-black text-slate-900">
-              📝 考试模式 · {activePaper.scope === 'sim' ? '拟真题库（35题 / 100分）' : `全量题库（${activePaper.questions.length}题）`}
+              📝 考试模式 · {activePaper.scope === 'sim' ? `拟真题库（${activePaper.questions.length}题 / ${activePaper.maxScore}分）` : `全量题库（${activePaper.questions.length}题）`}
             </div>
             <div className="text-[11px] text-slate-500">
               {activePaper.bank.title} · 已答 {answeredCount}/{activePaper.questions.length} 题
@@ -524,17 +529,17 @@ export default function PracticeMode({ banks, isAdmin, adminToken }) {
             <div className="text-[11px] text-slate-300">正确率 {examReport.accuracy}%（对 {examReport.correctCount}/{examReport.totalCount} 题）</div>
           </div>
           <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
-            <div className="text-[11px] text-sky-300 font-bold">单选题（3分/题）</div>
+            <div className="text-[11px] text-sky-300 font-bold">单选题（{activePaper.blueprint?.single?.points ?? 3}分/题）</div>
             <div className="text-lg font-black">{examReport.byType.single.score} / {examReport.byType.single.max}</div>
             <div className="text-[11px] text-slate-400">对 {examReport.byType.single.correct}/{examReport.byType.single.total}</div>
           </div>
           <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
-            <div className="text-[11px] text-violet-300 font-bold">多选题（4分/题）</div>
+            <div className="text-[11px] text-violet-300 font-bold">多选题（{activePaper.blueprint?.multi?.points ?? 4}分/题）</div>
             <div className="text-lg font-black">{examReport.byType.multi.score} / {examReport.byType.multi.max}</div>
             <div className="text-[11px] text-slate-400">对 {examReport.byType.multi.correct}/{examReport.byType.multi.total}</div>
           </div>
           <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
-            <div className="text-[11px] text-amber-300 font-bold">判断题（2分/题）</div>
+            <div className="text-[11px] text-amber-300 font-bold">判断题（{activePaper.blueprint?.judge?.points ?? 2}分/题）</div>
             <div className="text-lg font-black">{examReport.byType.judge.score} / {examReport.byType.judge.max}</div>
             <div className="text-[11px] text-slate-400">对 {examReport.byType.judge.correct}/{examReport.byType.judge.total}</div>
           </div>

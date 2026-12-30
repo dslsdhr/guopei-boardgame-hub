@@ -7,6 +7,32 @@ export const SIM_EXAM_BLUEPRINT = {
   judge: { count: 10, points: 2 }
 };
 
+export function normalizeBlueprint(raw) {
+  if (!raw || typeof raw !== 'object') return SIM_EXAM_BLUEPRINT;
+  const parsePart = (part, fallback) => {
+    const count = Math.max(0, Math.min(200, Math.round(Number(part?.count))));
+    const points = Number(part?.points);
+    return {
+      count: Number.isFinite(count) && part?.count !== undefined ? count : fallback.count,
+      points: Number.isFinite(points) && points > 0 && points <= 100 ? Number(points.toFixed(2)) : fallback.points
+    };
+  };
+  return {
+    single: parsePart(raw.single, SIM_EXAM_BLUEPRINT.single),
+    multi: parsePart(raw.multi, SIM_EXAM_BLUEPRINT.multi),
+    judge: parsePart(raw.judge, SIM_EXAM_BLUEPRINT.judge)
+  };
+}
+
+function parseStoredBlueprint(jsonStr) {
+  if (!jsonStr) return SIM_EXAM_BLUEPRINT;
+  try {
+    return normalizeBlueprint(JSON.parse(jsonStr));
+  } catch {
+    return SIM_EXAM_BLUEPRINT;
+  }
+}
+
 function makeError(message, status = 400) {
   const err = new Error(message);
   err.status = status;
@@ -110,16 +136,22 @@ export function initQuizTables(db) {
     CREATE INDEX IF NOT EXISTS idx_quiz_matches_ended ON quiz_matches(ended_at DESC);
   `);
 
+  const cols = db.prepare('PRAGMA table_info(quiz_banks)').all().map(c => c.name);
+  if (!cols.includes('sim_blueprint_json')) {
+    db.exec("ALTER TABLE quiz_banks ADD COLUMN sim_blueprint_json TEXT NOT NULL DEFAULT ''");
+  }
+
   const nowIso = new Date().toISOString();
   const insertSeed = db.prepare(`
     INSERT OR IGNORE INTO quiz_banks (
       id, title, subtitle, module_tag, status, default_question_time_sec,
-      questions_json, created_at, updated_at, unlocked_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+      questions_json, created_at, updated_at, unlocked_at, sim_blueprint_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
   `);
 
   for (const bank of DEFAULT_QUIZ_BANKS) {
     const cleanQuestions = normalizeQuestions(bank.questions);
+    const bpJson = bank.simBlueprint ? JSON.stringify(normalizeBlueprint(bank.simBlueprint)) : '';
     insertSeed.run(
       bank.id,
       bank.title,
@@ -129,13 +161,15 @@ export function initQuizTables(db) {
       bank.defaultQuestionTimeSec || 20,
       JSON.stringify(cleanQuestions),
       nowIso,
-      nowIso
+      nowIso,
+      bpJson
     );
   }
 }
 
 function summarizeBankRow(row, isAdmin = false) {
   const questions = JSON.parse(row.questions_json || '[]');
+  const bp = parseStoredBlueprint(row.sim_blueprint_json);
   let singleCount = 0;
   let multiCount = 0;
   let judgeCount = 0;
@@ -146,14 +180,14 @@ function summarizeBankRow(row, isAdmin = false) {
     else if (q.type === 'judge') judgeCount++;
     if (q.module) moduleSet.add(q.module);
   }
-  const simSingle = Math.min(SIM_EXAM_BLUEPRINT.single.count, singleCount);
-  const simMulti = Math.min(SIM_EXAM_BLUEPRINT.multi.count, multiCount);
-  const simJudge = Math.min(SIM_EXAM_BLUEPRINT.judge.count, judgeCount);
+  const simSingle = Math.min(bp.single.count, singleCount);
+  const simMulti = Math.min(bp.multi.count, multiCount);
+  const simJudge = Math.min(bp.judge.count, judgeCount);
   const simMaxScore = Number(
     (
-      simSingle * SIM_EXAM_BLUEPRINT.single.points +
-      simMulti * SIM_EXAM_BLUEPRINT.multi.points +
-      simJudge * SIM_EXAM_BLUEPRINT.judge.points
+      simSingle * bp.single.points +
+      simMulti * bp.multi.points +
+      simJudge * bp.judge.points
     ).toFixed(1)
   );
   return {
@@ -169,7 +203,17 @@ function summarizeBankRow(row, isAdmin = false) {
     singleCount,
     multiCount,
     judgeCount,
-    simCounts: { single: simSingle, multi: simMulti, judge: simJudge, total: simSingle + simMulti + simJudge, maxScore: simMaxScore },
+    simBlueprint: bp,
+    simCounts: {
+      single: simSingle,
+      multi: simMulti,
+      judge: simJudge,
+      total: simSingle + simMulti + simJudge,
+      maxScore: simMaxScore,
+      singlePoints: bp.single.points,
+      multiPoints: bp.multi.points,
+      judgePoints: bp.judge.points
+    },
     modules: [...moduleSet],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -199,49 +243,50 @@ function shuffleArray(arr) {
   return copy;
 }
 
-export function selectQuestionsByScope(questions, scope = 'sim', shuffle = false, customCount = 0) {
+export function selectQuestionsByScope(questions, scope = 'sim', shuffle = false, customCount = 0, blueprint = SIM_EXAM_BLUEPRINT) {
+  const bp = normalizeBlueprint(blueprint);
   const singles = questions.filter(q => q.type === 'single');
   const multis = questions.filter(q => q.type === 'multi');
   const judges = questions.filter(q => q.type === 'judge');
 
   if (scope === 'sim') {
-    const pickedS = shuffleArray(singles).slice(0, SIM_EXAM_BLUEPRINT.single.count)
-      .map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.single.points }));
-    const pickedM = shuffleArray(multis).slice(0, SIM_EXAM_BLUEPRINT.multi.count)
-      .map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.multi.points }));
-    const pickedJ = shuffleArray(judges).slice(0, SIM_EXAM_BLUEPRINT.judge.count)
-      .map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.judge.points }));
+    const pickedS = shuffleArray(singles).slice(0, bp.single.count)
+      .map(q => ({ ...q, examPoints: bp.single.points }));
+    const pickedM = shuffleArray(multis).slice(0, bp.multi.count)
+      .map(q => ({ ...q, examPoints: bp.multi.points }));
+    const pickedJ = shuffleArray(judges).slice(0, bp.judge.count)
+      .map(q => ({ ...q, examPoints: bp.judge.points }));
     const list = [...pickedS, ...pickedM, ...pickedJ];
     const maxScore = Number(list.reduce((acc, q) => acc + q.examPoints, 0).toFixed(1));
-    return { questions: list, maxScore, scope: 'sim' };
+    return { questions: list, maxScore, scope: 'sim', blueprint: bp };
   }
 
   if (scope === 'quick10') {
-    const sPick = shuffleArray(singles).slice(0, 5).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.single.points }));
-    const mPick = shuffleArray(multis).slice(0, 2).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.multi.points }));
-    const jPick = shuffleArray(judges).slice(0, 3).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.judge.points }));
+    const sPick = shuffleArray(singles).slice(0, 5).map(q => ({ ...q, examPoints: bp.single.points }));
+    const mPick = shuffleArray(multis).slice(0, 2).map(q => ({ ...q, examPoints: bp.multi.points }));
+    const jPick = shuffleArray(judges).slice(0, 3).map(q => ({ ...q, examPoints: bp.judge.points }));
     const list = [...sPick, ...mPick, ...jPick];
     const maxScore = Number(list.reduce((acc, q) => acc + q.examPoints, 0).toFixed(1));
-    return { questions: list, maxScore, scope: 'quick10' };
+    return { questions: list, maxScore, scope: 'quick10', blueprint: bp };
   }
 
   if (scope === 'custom' && customCount > 0) {
     const pool = shuffleArray(questions).slice(0, Math.min(customCount, questions.length)).map(q => ({
       ...q,
-      examPoints: SIM_EXAM_BLUEPRINT[q.type]?.points ?? 2
+      examPoints: bp[q.type]?.points ?? 2
     }));
     const maxScore = Number(pool.reduce((acc, q) => acc + q.examPoints, 0).toFixed(1));
-    return { questions: pool, maxScore, scope: 'custom' };
+    return { questions: pool, maxScore, scope: 'custom', blueprint: bp };
   }
 
   // 'full'
   const ordered = [
-    ...(shuffle ? shuffleArray(singles) : singles).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.single.points })),
-    ...(shuffle ? shuffleArray(multis) : multis).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.multi.points })),
-    ...(shuffle ? shuffleArray(judges) : judges).map(q => ({ ...q, examPoints: SIM_EXAM_BLUEPRINT.judge.points }))
+    ...(shuffle ? shuffleArray(singles) : singles).map(q => ({ ...q, examPoints: bp.single.points })),
+    ...(shuffle ? shuffleArray(multis) : multis).map(q => ({ ...q, examPoints: bp.multi.points })),
+    ...(shuffle ? shuffleArray(judges) : judges).map(q => ({ ...q, examPoints: bp.judge.points }))
   ];
   const maxScore = Number(ordered.reduce((acc, q) => acc + q.examPoints, 0).toFixed(1));
-  return { questions: ordered, maxScore, scope: 'full' };
+  return { questions: ordered, maxScore, scope: 'full', blueprint: bp };
 }
 
 export function buildPracticePaper(db, bankId, { scope = 'full', shuffle = false } = {}, isAdmin = false) {
@@ -249,7 +294,7 @@ export function buildPracticePaper(db, bankId, { scope = 'full', shuffle = false
   if (bank.status !== 'open' && !isAdmin) {
     throw makeError('【绝密启用前】该题库尚未解封，请等待社长开放并结束统考后再自主刷题！', 403);
   }
-  const paper = selectQuestionsByScope(bank.questions, scope, shuffle);
+  const paper = selectQuestionsByScope(bank.questions, scope, shuffle, 0, bank.simBlueprint);
   return {
     bank: {
       id: bank.id,
@@ -261,7 +306,7 @@ export function buildPracticePaper(db, bankId, { scope = 'full', shuffle = false
     },
     scope: paper.scope,
     maxScore: paper.maxScore,
-    blueprint: SIM_EXAM_BLUEPRINT,
+    blueprint: paper.blueprint,
     questions: paper.questions
   };
 }
@@ -274,6 +319,7 @@ export function createBank(db, payload) {
   const status = payload?.status === 'open' ? 'open' : 'classified';
   const defaultTime = Math.max(8, Math.min(120, Math.round(Number(payload?.defaultQuestionTimeSec) || 20)));
   const questions = normalizeQuestions(payload?.questions);
+  const bpJson = payload?.simBlueprint ? JSON.stringify(normalizeBlueprint(payload.simBlueprint)) : '';
 
   const id = String(payload?.id || `bank_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`)
     .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -286,11 +332,11 @@ export function createBank(db, payload) {
   db.prepare(`
     INSERT INTO quiz_banks (
       id, title, subtitle, module_tag, status, default_question_time_sec,
-      questions_json, created_at, updated_at, unlocked_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      questions_json, created_at, updated_at, unlocked_at, sim_blueprint_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id, title, subtitle, moduleTag, status, defaultTime,
-    JSON.stringify(questions), nowIso, nowIso, status === 'open' ? nowIso : ''
+    JSON.stringify(questions), nowIso, nowIso, status === 'open' ? nowIso : '', bpJson
   );
 
   return summarizeBankRow(db.prepare('SELECT * FROM quiz_banks WHERE id = ?').get(id), true);
@@ -310,6 +356,9 @@ export function updateBank(db, bankId, payload) {
   const questionsJson = payload?.questions !== undefined
     ? JSON.stringify(normalizeQuestions(payload.questions))
     : existing.questions_json;
+  const bpJson = payload?.simBlueprint !== undefined
+    ? (payload.simBlueprint ? JSON.stringify(normalizeBlueprint(payload.simBlueprint)) : '')
+    : (existing.sim_blueprint_json || '');
 
   let status = existing.status;
   let unlockedAt = existing.unlocked_at;
@@ -324,9 +373,9 @@ export function updateBank(db, bankId, payload) {
     UPDATE quiz_banks
     SET title = ?, subtitle = ?, module_tag = ?, status = ?,
         default_question_time_sec = ?, questions_json = ?,
-        updated_at = ?, unlocked_at = ?
+        updated_at = ?, unlocked_at = ?, sim_blueprint_json = ?
     WHERE id = ?
-  `).run(title, subtitle, moduleTag, status, defaultTime, questionsJson, nowIso, unlockedAt, existing.id);
+  `).run(title, subtitle, moduleTag, status, defaultTime, questionsJson, nowIso, unlockedAt, bpJson, existing.id);
 
   return summarizeBankRow(db.prepare('SELECT * FROM quiz_banks WHERE id = ?').get(existing.id), true);
 }

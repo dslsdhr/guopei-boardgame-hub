@@ -282,7 +282,7 @@ export class QuizLiveEngine {
     const bank = getBankFull(db, options.bankId);
     const scope = ['sim', 'full', 'quick10', 'custom'].includes(options.scope) ? options.scope : 'sim';
     const customCount = Math.max(1, Math.min(200, Math.round(Number(options.customCount) || 20)));
-    const paper = selectQuestionsByScope(bank.questions, scope, true, customCount);
+    const paper = selectQuestionsByScope(bank.questions, scope, true, customCount, bank.simBlueprint);
     if (paper.questions.length === 0) throw makeError('该题库没有可用题目');
 
     const questionTimeSec = Math.max(8, Math.min(90, Math.round(Number(options.questionTimeSec) || bank.defaultQuestionTimeSec || 20)));
